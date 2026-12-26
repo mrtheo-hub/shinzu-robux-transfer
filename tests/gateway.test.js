@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createRobloxClient } from '../src/roblox.js';
+import { createTransferServer } from '../src/server.js';
+
+const apiKey = 'test-only-key-not-for-production';
+const id = 'example-transfer-01';
+const payload = { username: 'Example_User', robux: 25 };
+const json = (body, status = 200, headers = {}) => Response.json(body, { status, headers });
+
+async function start(dbPath, processTransfer) {
+  const calls = [];
+  const roblox = createRobloxClient({
+    cookie: 'fixture-session',
+    senderId: 101,
+    async fetchImpl(url, { headers, body, redirect }) {
+      assert.equal(redirect, 'error');
+      calls.push(url);
+      if (url.endsWith('/authenticated')) return json({ id: 101 });
+      if (url.endsWith('/usernames/users')) {
+        assert.equal(headers.cookie, undefined);
+        assert.deepEqual(JSON.parse(body).usernames, ['example_user']);
+        return json({ data: [{ id: 102, name: 'Example_User' }] });
+      }
+      if (url.endsWith('/initiate-transfer')) {
+        assert.deepEqual(JSON.parse(body), { transferOrigin: 1, recipientId: 102 });
+        return headers['x-csrf-token']
+          ? json({ transferRequestId: 'RXT-fixture' })
+          : json({}, 403, { 'x-csrf-token': 'fixture-csrf' });
+      }
+      assert.ok(url.endsWith('/process-transfer/RXT-fixture'));
+      assert.deepEqual(JSON.parse(body), { robuxAmount: 25 });
+      return processTransfer();
+    }
+  });
+  const { server, closeStore } = createTransferServer({ apiKey, maxRobux: 100, dbPath, roblox });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const auth = { authorization: 'Bearer ' + apiKey };
+  return {
+    calls,
+    post: (body = payload, key = id) => fetch(url + '/v1/transfers', {
+      method: 'POST',
+      headers: { ...auth, 'idempotency-key': key, 'content-type': 'application/json' },
+      body: JSON.stringify(body)
+    }),
+    get: () => fetch(url + '/v1/transfers/' + id, { headers: auth }),
+    unauthed: () => fetch(url + '/v1/transfers/' + id),
+    async close() {
+      await new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+      closeStore();
+    }
+  };
+}
+
+test('submits once and reuses the saved result after a restart', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'shinzu-transfer-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'transfers.sqlite');
+  const first = await start(dbPath, () => json({}));
+  try {
+    assert.equal((await first.unauthed()).status, 401);
+    assert.equal((await first.post({ ...payload, robux: 101 })).status, 400);
+    assert.equal(first.calls.length, 0);
+    const response = await first.post();
+    assert.equal(response.status, 201);
+    assert.equal((await response.json()).status, 'sent');
+    assert.equal(first.calls.filter((url) => url.includes('/process-transfer/')).length, 1);
+  } finally {
+    await first.close();
+  }
+  const restarted = await start(dbPath, () => assert.fail('replay attempted a transfer'));
+  try {
+    assert.equal((await (await restarted.get()).json()).transfer_id, 'RXT-fixture');
+    assert.equal((await restarted.post()).status, 200);
+    assert.equal((await restarted.post({ ...payload, robux: 26 })).status, 409);
+    assert.equal(restarted.calls.length, 0);
+  } finally {
+    await restarted.close();
+  }
+});
+
+test('concurrent requests for the same transfer submit once', async (t) => {
+  const { promise: entered, resolve: enter } = Promise.withResolvers();
+  const { promise: processResult, resolve: finish } = Promise.withResolvers();
+  const gateway = await start(':memory:', () => { enter(); return processResult; });
+  t.after(() => gateway.close());
+  const first = gateway.post();
+  try {
+    await Promise.race([entered, first.then(() => assert.fail('request finished before submission'))]);
+    const duplicate = await gateway.post();
+    assert.equal(duplicate.status, 202);
+    assert.equal((await duplicate.json()).status, 'processing');
+  } finally {
+    finish(json({}));
+  }
+  assert.equal((await first).status, 201);
+  assert.equal(gateway.calls.filter((url) => url.includes('/process-transfer/')).length, 1);
+});
+
+const scenarios = [
+  ['verification takes precedence over CSRF refresh', 'action_required', 'verification_required', () =>
+    json({}, 403, { 'rblx-challenge-id': 'fixture', 'x-csrf-token': 'changed' })],
+  ['parental approval is pending', 'action_required', 'parental_approval', () =>
+    json({ ampRecourseActions: ['ParentConsentRecourse'] }, 400)],
+  ['upstream 5xx is ambiguous', 'unknown', 'process_unconfirmed', () => json({}, 503)],
+  ['malformed success is ambiguous', 'unknown', 'process_unconfirmed', () => new Response('unrecognized')],
+  ['lost process response is ambiguous', 'unknown', 'process_unconfirmed', () => { throw new Error('timeout'); }],
+  ['explicit refusal is recorded', 'failed', 'process_refused', () => json({ failureReason: 19 }, 400)]
+];
+
+for (const [name, status, reason, processTransfer] of scenarios) {
+  test(name, async (t) => {
+    const gateway = await start(':memory:', processTransfer);
+    t.after(() => gateway.close());
+    const result = await (await gateway.post()).json();
+    assert.equal(result.status, status);
+    assert.equal(result.reason, reason);
+    assert.equal(result.transfer_id, 'RXT-fixture');
+    assert.equal((await (await gateway.post()).json()).status, status);
+    assert.equal(gateway.calls.filter((url) => url.includes('/process-transfer/')).length, 1);
+  });
+}
