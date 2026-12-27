@@ -1,0 +1,81 @@
+# Shinzu Robux Transfer
+
+Repository: https://github.com/mrtheo-hub/shinzu-robux-transfer
+Browser simulator: https://mrtheo-hub.github.io/shinzu-robux-transfer/
+License: MIT
+
+## Setup
+
+Install Node.js 22.13+ and clone the repository. Run npm ci and npm test.
+Run npm run try -- unknown for the real local HTTP service with simulated upstream responses.
+Other scenarios are sent, verification, approval, and refused. npm run demo serves the static simulator.
+
+For an authorized live transfer, copy .env.example to .env and set:
+- API_KEY: independent random string with at least 32 printable non-space characters.
+- ROBLOX_SENDER_ID: intended sender's positive numeric Roblox user ID.
+- ROBLOX_SESSION_COOKIE: raw sender session value, without the cookie name.
+- PORT: optional, 8788 by default.
+- MAX_ROBUX_PER_TRANSFER: positive integer, 100 by default.
+
+npm start binds only to 127.0.0.1. npm run check:sender checks the sender endpoint.
+Keep the cookie and key server-side. Persist data/transfers.sqlite across restarts and deployments.
+The web adapter is unofficial. Roblox controls eligibility, limits, verification, and approval.
+
+## HTTP contract
+
+Base: http://127.0.0.1:8788. Add Authorization: Bearer <API_KEY> except for health.
+
+GET /v1/health -> 200 {"ok":true}
+GET /v1/sender -> 200 with status session_valid, action_required, or failed, and max_robux_per_transfer.
+For session_valid it also returns id and username. Failure/action records include reason.
+A sender upstream outage returns 502 with status failed and reason sender_check_failed.
+
+GET /v1/recipients/:username -> 200 with id, username, display_name.
+It returns 400 invalid_username, 404 recipient_not_found, or 502 lookup_failed where applicable.
+
+POST /v1/transfers -> 201 new record, 200 saved record, 202 in progress.
+Headers: Content-Type: application/json and Idempotency-Key: <key>.
+The key is 8–100 ASCII alphanumeric, underscore, or hyphen characters.
+Body: {"username":"Example_User","robux":25}.
+The username is 3–20 ASCII alphanumeric or underscore characters and compared case-insensitively.
+The Robux amount is a positive integer and must obey the configured cap on first submission.
+
+GET /v1/transfers/:key -> 200 saved record, 202 active, 404 not found.
+Record: {"id":"example-transfer-01","username":"example_user","robux":25,"status":"sent","reason":null,"transfer_id":"RXT-example","created_at":"2026-12-27T12:00:00.000Z"}
+
+status:
+- sent: Roblox accepted the transfer.
+- processing: poll with the same key.
+- action_required: check Roblox for verification, parental approval, or another action.
+- failed: Roblox refused the transfer or the request failed before submission.
+- unknown: reconcile in Roblox transaction history before attempting another transfer.
+
+transfer_id can be null. Store the same key before the first submission and reuse it after HTTP timeouts.
+Never generate a new key for an automatic retry. Never interpret HTTP 201 alone as confirmation.
+Registering an existing key with different data returns HTTP 409.
+Errors generally use {"error":"code"}. Expect 400 validation, 401 authorization, 403 host guard,
+404 missing resource, 409 conflict, 413 body too large, 415 unsupported type, 500 local error, 502 upstream error.
+
+## Python integration
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+def submit_transfer(username, robux, saved_key):
+    request = Request(
+        "http://127.0.0.1:8788/v1/transfers",
+        data=json.dumps({"username": username, "robux": robux}).encode(),
+        headers={
+            "Authorization": "Bearer " + os.environ["SHINZU_API_KEY"],
+            "Content-Type": "application/json",
+            "Idempotency-Key": saved_key,
+        },
+    )
+    with urlopen(request, timeout=30) as response:
+        return json.load(response)
+```
+
+Call from a trusted backend on the same host. On connection loss, GET the record by saved_key.
+If it does not exist, reissue using that same key. Route unknown and action_required for operator review.

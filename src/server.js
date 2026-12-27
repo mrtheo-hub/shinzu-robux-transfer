@@ -80,6 +80,19 @@ export function createTransferServer({ apiKey, maxRobux, dbPath, roblox }) {
     if (!timingSafeEqual(digest(req.headers.authorization ?? ''), auth)) {
       return reply(res, 401, { error: 'unauthorized' });
     }
+    if (req.method === 'GET' && req.url === '/v1/sender') {
+      const sender = await roblox.checkSender().catch(() => ({ status: 'failed', reason: 'sender_check_failed' }));
+      return reply(res, sender.reason === 'sender_check_failed' ? 502 : 200, {
+        ...sender, max_robux_per_transfer: maxRobux
+      });
+    }
+    if (req.method === 'GET' && req.url.startsWith('/v1/recipients/')) {
+      const username = req.url.slice('/v1/recipients/'.length);
+      if (!usernamePattern.test(username)) return reply(res, 400, { error: 'invalid_username' });
+      const recipient = await roblox.resolveRecipient(username.toLowerCase()).catch(() => undefined);
+      if (recipient === undefined) return reply(res, 502, { error: 'lookup_failed' });
+      return recipient ? reply(res, 200, recipient) : reply(res, 404, { error: 'recipient_not_found' });
+    }
     const id = req.url.match(/^\/v1\/transfers\/([A-Za-z0-9_-]{8,100})$/)?.[1];
     if (req.method === 'GET' && id) {
       const row = get.get(id);

@@ -50,6 +50,8 @@ async function start(dbPath, processTransfer) {
       body: JSON.stringify(body)
     }),
     get: () => fetch(url + '/v1/transfers/' + id, { headers: auth }),
+    checkSender: () => fetch(url + '/v1/sender', { headers: auth }),
+    resolve: (username) => fetch(url + '/v1/recipients/' + username, { headers: auth }),
     unauthed: () => fetch(url + '/v1/transfers/' + id),
     async close() {
       await new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
@@ -57,6 +59,20 @@ async function start(dbPath, processTransfer) {
     }
   };
 }
+
+test('checks sender and recipient without initiating a transfer', async (t) => {
+  const gateway = await start(':memory:', () => assert.fail('preflight attempted a transfer'));
+  t.after(() => gateway.close());
+  assert.deepEqual(await (await gateway.checkSender()).json(), {
+    status: 'session_valid', id: 101, username: null, max_robux_per_transfer: 100
+  });
+  assert.deepEqual(await (await gateway.resolve('Example_User')).json(), {
+    id: 102, username: 'Example_User', display_name: null
+  });
+  assert.equal((await gateway.resolve('invalid%20user')).status, 400);
+  assert.equal(gateway.calls.length, 2);
+  assert.ok(gateway.calls.every((url) => !url.includes('/robux-transfer/')));
+});
 
 test('submits once and reuses the saved result after a restart', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'shinzu-transfer-test-'));

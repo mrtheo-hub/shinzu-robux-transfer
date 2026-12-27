@@ -1,6 +1,6 @@
 {
   "name": "shinzu-robux-transfer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Self-hosted API for Roblox Plus transfers by username",
   "type": "module",
@@ -8,7 +8,10 @@
   "engines": { "node": ">=22.13.0" },
   "scripts": {
     "start": "node --env-file-if-exists=.env index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "try": "node scripts/try.js",
+    "check:sender": "node --env-file-if-exists=.env scripts/check-sender.js",
+    "demo": "node scripts/demo.js"
   },
   "repository": "github:mrtheo-hub/shinzu-robux-transfer"
 }

@@ -41,18 +41,34 @@ export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
     return null;
   }
 
-  async function send({ username, robux }, recordTransferId) {
+  async function checkSender() {
     const sender = await request('https://users.roblox.com/v1/users/authenticated', { authenticated: true });
     const senderAction = requiresAction(sender);
     if (senderAction) return { status: 'action_required', reason: senderAction };
-    if (!sender.ok || sender.json?.id !== senderId) return { status: 'failed', reason: 'sender_session_mismatch' };
+    if (sender.status === 401 || sender.status === 403 || (sender.ok && sender.json?.id !== senderId)) {
+      return { status: 'failed', reason: 'sender_session_mismatch' };
+    }
+    if (!sender.ok) return { status: 'failed', reason: 'sender_check_failed' };
+    return { status: 'session_valid', id: senderId, username: sender.json.name ?? null };
+  }
 
+  async function resolveRecipient(username) {
     const lookup = await request('https://users.roblox.com/v1/usernames/users', {
       body: { usernames: [username], excludeBannedUsers: true }
     });
-    if (!lookup.ok || !Array.isArray(lookup.json?.data)) return { status: 'failed', reason: 'lookup_failed' };
-    const recipient = lookup.json.data.find((user) => user?.name?.toLowerCase() === username.toLowerCase());
-    if (!Number.isSafeInteger(recipient?.id) || recipient.id <= 0) return { status: 'failed', reason: 'recipient_not_found' };
+    if (!lookup.ok || !Array.isArray(lookup.json?.data)) throw new Error('lookup_failed');
+    const recipient = lookup.json.data.find((user) =>
+      typeof user?.name === 'string' && user.name.toLowerCase() === username.toLowerCase());
+    if (!Number.isSafeInteger(recipient?.id) || recipient.id <= 0) return null;
+    return { id: recipient.id, username: recipient.name, display_name: recipient.displayName ?? null };
+  }
+
+  async function send({ username, robux }, recordTransferId) {
+    const sender = await checkSender();
+    if (sender.status !== 'session_valid') return sender;
+    const recipient = await resolveRecipient(username).catch(() => undefined);
+    if (recipient === undefined) return { status: 'failed', reason: 'lookup_failed' };
+    if (!recipient) return { status: 'failed', reason: 'recipient_not_found' };
     if (recipient.id === senderId) return { status: 'failed', reason: 'recipient_is_sender' };
 
     const initiated = await request(transferUrl + '/initiate-transfer', {
@@ -85,5 +101,5 @@ export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
     return { status: 'sent', reason: null };
   }
 
-  return { send };
+  return { checkSender, resolveRecipient, send };
 }
