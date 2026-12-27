@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Try the Shinzu Robux Transfer API with simulated responses.">
+  <title>Shinzu Robux Transfer Simulator</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <strong>Shinzu Robux Transfer</strong>
+      <a href="https://github.com/mrtheo-hub/shinzu-robux-transfer">GitHub repository</a>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="intro">
+      <h1>Transfer simulator</h1>
+      <p>Try a transfer, then resubmit the same key to see how duplicate requests are handled. The demo runs in your browser with simulated Robux.</p>
+    </div>
+    <noscript><p>Turn on JavaScript to run the simulator.</p></noscript>
+    <div class="workspace">
+      <section class="request" aria-labelledby="request-title">
+        <div class="section-title">
+          <h2 id="request-title">Request</h2>
+          <code>POST /v1/transfers</code>
+        </div>
+        <form id="transfer-form">
+          <div class="fields">
+            <label>Recipient username
+              <input name="username" value="Example_User" required minlength="3" maxlength="20" pattern="[A-Za-z0-9_]{3,20}" autocomplete="off" spellcheck="false">
+            </label>
+            <label>Robux amount
+              <input name="robux" type="number" value="25" min="1" max="100" step="1" required>
+            </label>
+          </div>
+          <label>Roblox response
+            <select name="scenario">
+              <option value="sent">Transfer accepted</option>
+              <option value="verification">Verification required</option>
+              <option value="approval">Parent approval required</option>
+              <option value="unknown">Response lost</option>
+              <option value="refused">Transfer refused</option>
+            </select>
+          </label>
+          <label>Idempotency key
+            <input name="key" value="example-transfer-01" required minlength="8" maxlength="100" pattern="[A-Za-z0-9_\-]{8,100}" autocomplete="off" spellcheck="false">
+          </label>
+          <div class="actions">
+            <button type="submit">Run simulation</button>
+            <button class="secondary" id="new-key" type="button">New key</button>
+          </div>
+        </form>
+      </section>
+      <section class="response" aria-labelledby="response-title">
+        <div class="section-title">
+          <h2 id="response-title">Response</h2>
+          <button class="secondary lookup" id="lookup" type="button" disabled>Check saved status</button>
+        </div>
+        <div class="outcome" role="status">
+          <strong id="http-status">Ready</strong>
+          <p id="outcome">Run a simulation to see the HTTP status and transfer record.</p>
+        </div>
+        <pre tabindex="0" aria-label="JSON response"><code id="json-response">{}</code></pre>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

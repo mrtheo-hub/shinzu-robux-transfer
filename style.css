@@ -1,0 +1,73 @@
+/* Hallmark: restrained utility panel for an API simulator. */
+/* Critique: prioritize the request and response over decorative components. */
+:root {
+  color-scheme: light;
+  --page: #edf3ef;
+  --paper: #f8fffa;
+  --ink: #192923;
+  --muted: #4a6055;
+  --line: #c9d1c7;
+  --border-control: #778b7d;
+  --green: #184c38;
+  --green-hover: #0d3627;
+  --green-soft: #e9f0e7;
+  --terminal: #142823;
+  --terminal-text: #dcf2e2;
+  --alert: #8a3227;
+  --attention: #795013;
+  --sans: "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Code", Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+html, body { overflow-x: clip; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 1rem/1.55 var(--sans); }
+.shell { width: min(100% - 2rem, 68rem); margin-inline: auto; }
+.site-header { border-bottom: 1px solid var(--line); }
+.header-inner { min-height: 4.25rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; padding-block: .75rem; }
+a { color: var(--green); text-underline-offset: .2em; }
+main { padding-block: 3.5rem; }
+.intro { margin-bottom: 2rem; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 3rem; line-height: 1.08; letter-spacing: -.035em; overflow-wrap: break-word; text-wrap: balance; }
+h2 { font-size: 1.2rem; }
+.intro p { max-width: 56ch; margin-top: .7rem; color: var(--muted); }
+.workspace { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); border: 1px solid var(--line); background: var(--paper); }
+.request, .response { min-width: 0; padding: 1.5rem; }
+.response { border-left: 1px solid var(--line); background: var(--green-soft); }
+.section-title { display: flex; gap: .65rem; align-items: center; justify-content: space-between; flex-wrap: wrap; min-height: 2.75rem; margin-bottom: 1rem; }
+.section-title code { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+form, .fields, label { display: grid; gap: .5rem; }
+form { gap: 1rem; }
+.fields { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: .75rem; }
+label { min-width: 0; font-size: .9rem; font-weight: 600; }
+input, select, button { min-height: 2.75rem; border: 1px solid var(--border-control); border-radius: .28rem; padding: .45rem .65rem; font: inherit; }
+input, select { width: 100%; background: var(--paper); color: var(--ink); font-size: 1rem; }
+input:hover, select:hover { border-color: var(--green); }
+:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+button { background: var(--green); color: var(--paper); cursor: pointer; font-weight: 600; border-color: var(--green); }
+button:hover:not(:disabled) { background: var(--green-hover); color: var(--paper); }
+button:active:not(:disabled) { transform: translateY(1px); }
+.secondary { background: transparent; color: var(--green); }
+button:disabled { background: var(--paper); color: var(--muted); border-color: var(--border-control); cursor: default; }
+.actions { display: flex; flex-wrap: wrap; gap: .55rem; margin-top: .25rem; }
+.lookup { font-size: .85rem; }
+.outcome { min-height: 4.75rem; margin-bottom: .75rem; }
+.outcome strong { display: block; color: var(--green); }
+.outcome strong[data-state="error"] { color: var(--alert); }
+.outcome strong[data-state="attention"] { color: var(--attention); }
+.outcome p { color: var(--muted); font-size: .9rem; }
+code, pre { font-family: var(--mono); }
+pre { margin: 0; background: var(--terminal); color: var(--terminal-text); font-size: .86rem; line-height: 1.65; padding: 1rem; min-height: 15rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (max-width: 48rem) {
+  main { padding-block: 2.25rem; }
+  h1 { font-size: 2.35rem; }
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .response { border-left: 0; border-top: 1px solid var(--line); }
+}
+
+@media (max-width: 27rem) {
+  .request, .response { padding: 1rem; }
+  .fields { grid-template-columns: 1fr; }
+}
