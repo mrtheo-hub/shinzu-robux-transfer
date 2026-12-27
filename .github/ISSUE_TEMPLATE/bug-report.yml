@@ -1,0 +1,22 @@
+name: Bug report
+description: Report a reproducible problem with the gateway or simulator
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version, OS, and Node.js
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use synthetic users and data. Remove session cookies, bearer keys, real transfer IDs, and account information.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and observed behavior
+    validations:
+      required: true

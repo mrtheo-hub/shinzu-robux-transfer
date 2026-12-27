@@ -41,10 +41,10 @@ The username is 3–20 ASCII alphanumeric or underscore characters and compared 
 The Robux amount is a positive integer and must obey the configured cap on first submission.
 
 GET /v1/transfers/:key -> 200 saved record, 202 active, 404 not found.
-Record: {"id":"example-transfer-01","username":"example_user","robux":25,"status":"sent","reason":null,"transfer_id":"RXT-example","created_at":"2026-12-27T12:00:00.000Z"}
+Record: {"id":"example-transfer-01","username":"example_user","robux":25,"status":"sent","reason":null,"transfer_id":"RXT-example","created_at":"2026-12-27T12:00:00.000Z","recipient_credit":"unverified"}
 
 status:
-- sent: Roblox accepted the transfer.
+- sent: Roblox accepted the submission. Recipient credit is separate.
 - processing: poll with the same key.
 - action_required: check Roblox for verification, parental approval, or another action.
 - failed: Roblox refused the transfer or the request failed before submission.
@@ -52,6 +52,9 @@ status:
 
 transfer_id can be null. Store the same key before the first submission and reuse it after HTTP timeouts.
 Never generate a new key for an automatic retry. Never interpret HTTP 201 alone as confirmation.
+recipient_credit is pending_approval only when Roblox explicitly returns parental approval,
+otherwise it is unverified. A sent result may still be Pending Robux in the recipient's account.
+For independent verification, match sender, amount, and time in My Transactions and check Pending Robux.
 Registering an existing key with different data returns HTTP 409.
 Errors generally use {"error":"code"}. Expect 400 validation, 401 authorization, 403 host guard,
 404 missing resource, 409 conflict, 413 body too large, 415 unsupported type, 500 local error, 502 upstream error.
@@ -79,3 +82,5 @@ def submit_transfer(username, robux, saved_key):
 
 Call from a trusted backend on the same host. On connection loss, GET the record by saved_key.
 If it does not exist, reissue using that same key. Route unknown and action_required for operator review.
+
+Machine-readable contract: openapi.yaml. See SECURITY.md for deployment assumptions and reporting.

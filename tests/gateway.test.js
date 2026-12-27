@@ -85,14 +85,18 @@ test('submits once and reuses the saved result after a restart', async (t) => {
     assert.equal(first.calls.length, 0);
     const response = await first.post();
     assert.equal(response.status, 201);
-    assert.equal((await response.json()).status, 'sent');
+    const result = await response.json();
+    assert.equal(result.status, 'sent');
+    assert.equal(result.recipient_credit, 'unverified');
     assert.equal(first.calls.filter((url) => url.includes('/process-transfer/')).length, 1);
   } finally {
     await first.close();
   }
   const restarted = await start(dbPath, () => assert.fail('replay attempted a transfer'));
   try {
-    assert.equal((await (await restarted.get()).json()).transfer_id, 'RXT-fixture');
+    const saved = await (await restarted.get()).json();
+    assert.equal(saved.transfer_id, 'RXT-fixture');
+    assert.equal(saved.recipient_credit, 'unverified');
     assert.equal((await restarted.post()).status, 200);
     assert.equal((await restarted.post({ ...payload, robux: 26 })).status, 409);
     assert.equal(restarted.calls.length, 0);
@@ -138,6 +142,7 @@ for (const [name, status, reason, processTransfer] of scenarios) {
     assert.equal(result.status, status);
     assert.equal(result.reason, reason);
     assert.equal(result.transfer_id, 'RXT-fixture');
+    assert.equal(result.recipient_credit, reason === 'parental_approval' ? 'pending_approval' : 'unverified');
     assert.equal((await (await gateway.post()).json()).status, status);
     assert.equal(gateway.calls.filter((url) => url.includes('/process-transfer/')).length, 1);
   });

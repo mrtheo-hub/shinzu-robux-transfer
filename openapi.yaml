@@ -1,0 +1,171 @@
+openapi: 3.1.0
+info:
+  title: Shinzu Robux Transfer
+  version: 0.2.1
+  description: Loopback API for submitting authorized Robux transfers by username.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://127.0.0.1:8788
+security:
+  - bearerKey: []
+paths:
+  /v1/health:
+    get:
+      operationId: getHealth
+      summary: Check the local process
+      security: []
+      responses:
+        '200':
+          description: The local HTTP process responded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: {const: true}
+        '403': {$ref: '#/components/responses/Error'}
+  /v1/sender:
+    get:
+      operationId: checkSender
+      summary: Check the configured sender's session
+      responses:
+        '200': {$ref: '#/components/responses/Sender'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '502': {$ref: '#/components/responses/Sender'}
+  /v1/recipients/{username}:
+    get:
+      operationId: lookupRecipient
+      summary: Resolve a recipient username
+      parameters:
+        - name: username
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/Username'}
+      responses:
+        '200':
+          description: Canonical Roblox account details.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, username, display_name]
+                properties:
+                  id: {type: integer, minimum: 1}
+                  username: {$ref: '#/components/schemas/Username'}
+                  display_name: {type: [string, 'null']}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '502': {$ref: '#/components/responses/Error'}
+  /v1/transfers:
+    post:
+      operationId: submitTransfer
+      summary: Submit a transfer or replay a saved request
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Persist one key per transfer and reuse it after a client timeout.
+          schema: {$ref: '#/components/schemas/TransferKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, robux]
+              properties:
+                username: {$ref: '#/components/schemas/Username'}
+                robux:
+                  type: integer
+                  minimum: 1
+                  description: Must also meet the gateway's configured cap for a new submission.
+            example: {username: Example_User, robux: 25}
+      responses:
+        '200': {$ref: '#/components/responses/Transfer'}
+        '201': {$ref: '#/components/responses/Transfer'}
+        '202': {$ref: '#/components/responses/Transfer'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '415': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+  /v1/transfers/{key}:
+    get:
+      operationId: getTransfer
+      summary: Read a transfer by its original key
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/TransferKey'}
+      responses:
+        '200': {$ref: '#/components/responses/Transfer'}
+        '202': {$ref: '#/components/responses/Transfer'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    bearerKey:
+      type: http
+      scheme: bearer
+  responses:
+    Error:
+      description: The request failed validation, authorization, or an upstream operation.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: {type: string}
+    Sender:
+      description: Sender session status. HTTP 502 indicates an upstream check failed.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [status, max_robux_per_transfer]
+            properties:
+              status: {enum: [session_valid, action_required, failed]}
+              id: {type: integer, minimum: 1}
+              username: {type: [string, 'null']}
+              reason: {type: string}
+              max_robux_per_transfer: {type: integer, minimum: 1}
+    Transfer:
+      description: New, active, or saved transfer record.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Transfer'}
+  schemas:
+    Username:
+      type: string
+      pattern: '^[A-Za-z0-9_]{3,20}$'
+    TransferKey:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{8,100}$'
+    Transfer:
+      type: object
+      required: [id, username, robux, status, reason, transfer_id, created_at, recipient_credit]
+      properties:
+        id: {$ref: '#/components/schemas/TransferKey'}
+        username: {$ref: '#/components/schemas/Username'}
+        robux: {type: integer, minimum: 1}
+        status:
+          enum: [processing, sent, action_required, failed, unknown]
+          description: A sent status confirms that Roblox accepted the submission.
+        reason: {type: [string, 'null']}
+        transfer_id: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
+        recipient_credit:
+          enum: [unverified, pending_approval]
+          description: Pending approval requires explicit upstream evidence. An unverified credit may still be pending in the recipient's Roblox account.

@@ -11,14 +11,29 @@
 <body>
   <header class="site-header">
     <div class="shell header-inner">
-      <strong>Shinzu Robux Transfer</strong>
-      <a href="https://github.com/mrtheo-hub/shinzu-robux-transfer">GitHub repository</a>
+      <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"></span>Shinzu Transfer</a>
+      <nav aria-label="Project">
+        <a href="https://github.com/mrtheo-hub/shinzu-robux-transfer#api-reference">API docs</a>
+        <a href="https://github.com/mrtheo-hub/shinzu-robux-transfer">GitHub repository</a>
+      </nav>
     </div>
   </header>
   <main class="shell">
     <div class="intro">
-      <h1>Transfer simulator</h1>
-      <p>Try a transfer, then resubmit the same key to see how duplicate requests are handled. The demo runs in your browser with simulated Robux.</p>
+      <div class="intro-copy">
+        <h1>Transfer simulator</h1>
+        <p>Send simulated Robux by username. Try an approval request, a lost response, or resubmit the same key to see how the API handles it.</p>
+      </div>
+      <div class="build-plate" aria-hidden="true">
+        <div class="scene-grid"></div>
+        <div class="stage-base"></div>
+        <div class="cube cube--back"><i></i></div>
+        <div class="cube cube--right"><i></i></div>
+        <div class="cube cube--main"><i></i></div>
+        <div class="cube cube--left"><i></i></div>
+        <div class="cube cube--top"><i></i></div>
+        <div class="cube cube--far"><i></i></div>
+      </div>
     </div>
     <noscript><p>Turn on JavaScript to run the simulator.</p></noscript>
     <div class="workspace">
@@ -49,7 +64,7 @@
             <input name="key" value="example-transfer-01" required minlength="8" maxlength="100" pattern="[A-Za-z0-9_\-]{8,100}" autocomplete="off" spellcheck="false">
           </label>
           <div class="actions">
-            <button type="submit">Run simulation</button>
+            <button type="submit" class="primary">Run simulation</button>
             <button class="secondary" id="new-key" type="button">New key</button>
           </div>
         </form>
@@ -66,6 +81,19 @@
         <pre tabindex="0" aria-label="JSON response"><code id="json-response">{}</code></pre>
       </section>
     </div>
+    <section class="history" aria-labelledby="history-title">
+      <div class="section-title">
+        <h2 id="history-title">Transfer history</h2>
+        <span class="history-count" id="history-count">0 transfers</span>
+      </div>
+      <p class="history-empty" id="history-empty">Transfers appear here for as long as this page is open.</p>
+      <div class="history-table" id="history-table" hidden>
+        <table>
+          <thead><tr><th scope="col">Recipient</th><th scope="col">Robux</th><th scope="col">Status</th><th scope="col">Record</th></tr></thead>
+          <tbody id="history-body"></tbody>
+        </table>
+      </div>
+    </section>
   </main>
 </body>
 </html>

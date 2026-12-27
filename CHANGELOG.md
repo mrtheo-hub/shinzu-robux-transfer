@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- Added `recipient_credit` to transfer responses and the simulator. Existing transfer statuses and SQLite records remain compatible.
+- Documented the live transfer test and how to check Pending Robux before marking a transfer complete.
+- Expanded installation, API, contribution, and security documentation.
+
 ## 0.2.0
 
 - Added the browser simulator and five offline CLI scenarios.

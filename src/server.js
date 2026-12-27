@@ -68,10 +68,13 @@ export function createTransferServer({ apiKey, maxRobux, dbPath, roblox }) {
   const active = new Set();
 
   function report(res, row, fresh = false) {
+    const recipientCredit = row.status === 'action_required' && row.reason === 'parental_approval'
+      ? 'pending_approval'
+      : 'unverified';
     if (active.has(row.id)) {
-      return reply(res, 202, { ...row, status: 'processing', reason: null });
+      return reply(res, 202, { ...row, status: 'processing', reason: null, recipient_credit: recipientCredit });
     }
-    return reply(res, fresh ? 201 : 200, row);
+    return reply(res, fresh ? 201 : 200, { ...row, recipient_credit: recipientCredit });
   }
 
   async function handle(req, res) {

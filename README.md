@@ -1,12 +1,27 @@
 # Shinzu Robux Transfer
 
-Self-hosted API that resolves a Roblox username and submits a Robux transfer from one eligible Roblox Plus account. It saves each result in SQLite so the caller can repeat an HTTP request without submitting the same transfer twice.
+[![Tests](https://github.com/mrtheo-hub/shinzu-robux-transfer/actions/workflows/ci.yml/badge.svg)](https://github.com/mrtheo-hub/shinzu-robux-transfer/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/mrtheo-hub/shinzu-robux-transfer)](https://github.com/mrtheo-hub/shinzu-robux-transfer/releases/latest)
+[![MIT license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+Self-hosted Node.js API that automatically submits a Robux transfer by username from one eligible Roblox Plus account. SQLite records each transfer so a caller can retry the same HTTP request without sending twice.
 
 [Open the browser simulator](https://mrtheo-hub.github.io/shinzu-robux-transfer/) · [Quick start](#quick-start) · [API reference](#api-reference) · [Bahasa Indonesia](#bahasa-indonesia)
+
+[![Simulator with a saved transfer and its JSON response](docs/simulator.webp)](https://mrtheo-hub.github.io/shinzu-robux-transfer/)
 
 The simulator runs entirely in your browser. Try a successful transfer, a verification prompt, a parental approval request, a refusal, or a lost response. Submit the same key again to see the saved result. [Simulator source](demo/).
 
 This project uses undocumented Roblox web endpoints and may need updates when Roblox changes them. Use it for permitted transfers from your own account. Roblox applies eligibility, account limits, and approval requirements. See [Roblox Support](https://en.help.roblox.com/hc/en-us/articles/48510707796756-Sending-and-Receiving-Robux) and the [Roblox Terms of Use](https://en.help.roblox.com/hc/en-us/articles/115004647846-Roblox-Terms-of-Use).
+
+## Transfer flow
+
+1. Verify the sender session and resolve the recipient's canonical username and account ID.
+2. Reserve an idempotency key in SQLite and store the Roblox transfer ID before submitting.
+3. Submit to Roblox and record the result. If Roblox requests approval or the response is lost, the saved status tells the caller how to proceed.
+4. Check the recipient's Roblox history and balance when an integration needs proof that the Robux became available.
+
+In a live 10 Robux test, the gateway returned `sent` and both accounts showed matching transfer entries. The recipient also showed 10 Pending Robux, so the transfer was recorded before the funds became available. Account names and transfer identifiers are omitted from this public report.
 
 ## Quick start
 
@@ -42,6 +57,8 @@ npm run try -- unknown
 
 Base URL is `http://127.0.0.1:8788`. All routes except health require `Authorization: Bearer <API_KEY>`.
 
+Import [openapi.yaml](openapi.yaml) into an API client to explore the request and response schemas.
+
 | Method | Route | Response |
 | --- | --- | --- |
 | GET | `/v1/health` | `200 {"ok":true}` for local process health |
@@ -54,15 +71,24 @@ Base URL is `http://127.0.0.1:8788`. All routes except health require `Authoriza
 
 Use the same key for every submission attempt of one logical transfer. A key contains 8–100 letters, digits, underscores, or hyphens. `robux` must be a positive integer within the configured cap and the username must be the Roblox username.
 
+Set the caller's `SHINZU_API_KEY` environment variable to the same secret configured as `API_KEY` in the gateway. The gateway's `.env` does not set variables in a separate terminal or backend. Examples use fictional usernames. Replace them only when you intend to send real Robux.
+
 ```sh
 curl http://127.0.0.1:8788/v1/transfers \
-  -H "Authorization: Bearer ${API_KEY}" \
+  -H "Authorization: Bearer ${SHINZU_API_KEY}" \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: example-transfer-01' \
   -d '{"username":"Example_User","robux":25}'
 ```
 
-A new record returns HTTP 201. A lookup or replay returns HTTP 200 for a saved result or 202 while the original request is in progress. Always read `status` before treating a transfer as sent.
+PowerShell status lookup using the same key
+
+```powershell
+Invoke-RestMethod -Uri 'http://127.0.0.1:8788/v1/transfers/example-transfer-01' `
+  -Headers @{ Authorization = "Bearer $env:SHINZU_API_KEY" }
+```
+
+A new record returns HTTP 201. A lookup or replay returns HTTP 200 for a saved result or 202 while the original request is in progress. Use `status` for submission and `recipient_credit` for the gateway's available evidence about the recipient.
 
 ```json
 {
@@ -72,19 +98,30 @@ A new record returns HTTP 201. A lookup or replay returns HTTP 200 for a saved r
   "status": "sent",
   "reason": null,
   "transfer_id": "RXT-example",
-  "created_at": "2026-12-27T12:00:00.000Z"
+  "created_at": "2026-12-27T12:00:00.000Z",
+  "recipient_credit": "unverified"
 }
 ```
 
 | Status | How to handle it |
 | --- | --- |
 | `processing` | Poll with the original key. |
-| `sent` | Roblox accepted the transfer. |
+| `sent` | Roblox accepted the submission. Check the recipient independently if spendable credit matters. |
 | `action_required` | Check Roblox for verification, parental approval, or another requested action. |
 | `failed` | The request failed before submission or Roblox refused it. Check `reason`. |
 | `unknown` | Reconcile the transfer in Roblox transaction history before sending again. Use `transfer_id` when present. |
 
 Transfer details use `transfer_id: null` until Roblox returns a transfer request ID. The service stores the ID before asking Roblox to send. An interrupted operation remains `unknown` until the operator checks what happened in Roblox.
+
+`recipient_credit` is `pending_approval` when Roblox explicitly requests parental approval. Otherwise it is `unverified`. A recipient may still have Pending Robux after a `sent` response if Roblox did not include approval information in the submission response. The gateway records the submission and does not poll the recipient's account.
+
+| Transfer reason | Operator action |
+| --- | --- |
+| `sender_session_mismatch`, `sender_check_failed` | Verify the configured sender and session with `npm run check:sender`. |
+| `lookup_failed`, `recipient_not_found`, `recipient_is_sender` | Use the recipient lookup endpoint and confirm the intended account ID. |
+| `verification_required`, `parental_approval`, `roblox_action_required` | Complete the applicable Roblox flow and check the history before attempting another submission. |
+| `initiate_refused`, `process_refused`, `preflight_failed` | Check the configured sender, recipient, account limits, and Roblox status. |
+| `process_unconfirmed`, `interrupted` | Keep the original key and reconcile against Roblox transaction history. |
 
 ### Error responses
 
@@ -118,7 +155,7 @@ const response = await fetch('http://127.0.0.1:8788/v1/transfers', {
 });
 const result = await response.json();
 if (!response.ok) throw new Error(result.error);
-// Use result.status to decide whether to confirm, poll, or ask an operator to review.
+// status describes submission. Confirm recipient credit separately if needed.
 ```
 
 See [llms-full.txt](llms-full.txt) for the plain-text integration contract and a Python example.
@@ -129,6 +166,7 @@ See [llms-full.txt](llms-full.txt) for the plain-text integration contract and a
 - Preserve `data/transfers.sqlite` across restarts and upgrades. Use SQLite-aware backups, or stop the app before copying its data. Restoring an old backup can remove keys for transfers Roblox already processed.
 - If the caller times out, look up the original key. Reusing it is safe. Creating a new key can create a second transfer.
 - On `sender_session_mismatch`, check the account ID and update the local session if needed. Restart the gateway after configuration changes.
+- To verify receipt, sign in as the recipient, open My Transactions, and match the sender, amount, and timestamp under **Robux Transfers Received**. Check **Pending Robux** and available balance before marking the credit complete. [Roblox My Transactions](https://www.roblox.com/transactions).
 
 ## FAQ
 
@@ -142,6 +180,10 @@ See [llms-full.txt](llms-full.txt) for the plain-text integration contract and a
 
 Mau coba alurnya dulu? Buka [simulator](https://mrtheo-hub.github.io/shinzu-robux-transfer/) atau jalankan `npm run try -- verification`. Keduanya memakai data simulasi dan tidak butuh akun.
 
-Untuk transfer sungguhan, isi `.env`, jalankan `npm start`, lalu cek akun dengan `npm run check:sender`. Cek username penerima sebelum kirim. Simpan satu `Idempotency-Key` per transfer. Kalau hasilnya `unknown`, cek riwayat Roblox sebelum kirim lagi.
+Untuk transfer sungguhan, isi `.env`, jalankan `npm start`, lalu cek akun dengan `npm run check:sender`. Cek username penerima sebelum kirim. Simpan satu `Idempotency-Key` per transfer. Status `sent` berarti Roblox menerima pengiriman. Cek riwayat dan **Pending Robux** di akun penerima untuk tahu apakah saldo sudah bisa dipakai. Kalau hasilnya `unknown`, cek riwayat Roblox sebelum kirim lagi.
 
-[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT License](LICENSE)
+## License
+
+Source code and documentation are available under the [MIT License](LICENSE), copyright © 2026 Theo. Keep the copyright and permission notices when redistributing copies or substantial portions of the project.
+
+[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
