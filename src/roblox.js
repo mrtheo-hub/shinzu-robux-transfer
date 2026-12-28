@@ -15,17 +15,22 @@ export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
       redirect: 'error',
       signal: AbortSignal.timeout(8000)
     };
-    let response = await fetchImpl(url, options);
+    const response = await fetchImpl(url, options);
     const token = response.headers.get('x-csrf-token');
-    if (authenticated && body && response.status === 403 && token && token !== csrf &&
-        !response.headers.has('rblx-challenge-id') && !response.headers.has('rblx-challenge-type')) {
-      await response.body?.cancel();
+    const result = await readResponse(response);
+    if (authenticated && body && result.status === 403 && token &&
+        token !== headers['x-csrf-token'] && !requiresAction(result)) {
       csrf = token;
-      response = await fetchImpl(url, {
+      const retried = await fetchImpl(url, {
         ...options,
-        headers: { ...headers, 'x-csrf-token': csrf }
+        headers: { ...headers, 'x-csrf-token': token }
       });
+      return readResponse(retried);
     }
+    return result;
+  }
+
+  async function readResponse(response) {
     return {
       status: response.status,
       ok: response.ok,

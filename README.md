@@ -6,6 +6,8 @@
 
 Self-hosted Node.js API that automatically submits a Robux transfer by username from one eligible Roblox Plus account. SQLite records each transfer so a caller can retry the same HTTP request without sending twice.
 
+> **Beta.** This project is still under development. Try the simulator first and use the live gateway with caution. The software is provided as is, without warranty. The authors and copyright holders disclaim liability as described in the [MIT License](LICENSE).
+
 [Open the browser simulator](https://mrtheo-hub.github.io/shinzu-robux-transfer/) · [Quick start](#quick-start) · [API reference](#api-reference) · [Bahasa Indonesia](#bahasa-indonesia)
 
 [![Simulator with a saved transfer and its JSON response](docs/simulator.webp)](https://mrtheo-hub.github.io/shinzu-robux-transfer/)
@@ -177,6 +179,8 @@ See [llms-full.txt](llms-full.txt) for the plain-text integration contract and a
 **What if the gateway returns `unknown`?** Check the sender's Roblox transaction history and confirm where the Robux went before you send again. The API does not retry a submission with an uncertain result.
 
 ## Bahasa Indonesia
+
+> **Beta.** Proyek ini masih dalam pengembangan. Coba simulator dulu dan gunakan gateway untuk transfer sungguhan dengan hati-hati. Perangkat lunak ini disediakan apa adanya, tanpa jaminan. Pengembang dan pemegang hak cipta tidak bertanggung jawab atas dampak penggunaan sesuai ketentuan [Lisensi MIT](LICENSE).
 
 Mau coba alurnya dulu? Buka [simulator](https://mrtheo-hub.github.io/shinzu-robux-transfer/) atau jalankan `npm run try -- verification`. Keduanya memakai data simulasi dan tidak butuh akun.
 

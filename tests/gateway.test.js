@@ -12,7 +12,13 @@ const id = 'example-transfer-01';
 const payload = { username: 'Example_User', robux: 25 };
 const json = (body, status = 200, headers = {}) => Response.json(body, { status, headers });
 
-async function start(dbPath, processTransfer) {
+function initiateTransfer(headers) {
+  return headers['x-csrf-token']
+    ? json({ transferRequestId: 'RXT-fixture' })
+    : json({ errors: [{ message: 'Token Validation Failed' }] }, 403, { 'x-csrf-token': 'fixture-csrf' });
+}
+
+async function start(dbPath, processTransfer, initiate = initiateTransfer) {
   const calls = [];
   const roblox = createRobloxClient({
     cookie: 'fixture-session',
@@ -28,9 +34,7 @@ async function start(dbPath, processTransfer) {
       }
       if (url.endsWith('/initiate-transfer')) {
         assert.deepEqual(JSON.parse(body), { transferOrigin: 1, recipientId: 102 });
-        return headers['x-csrf-token']
-          ? json({ transferRequestId: 'RXT-fixture' })
-          : json({}, 403, { 'x-csrf-token': 'fixture-csrf' });
+        return initiate(headers);
       }
       assert.ok(url.endsWith('/process-transfer/RXT-fixture'));
       assert.deepEqual(JSON.parse(body), { robuxAmount: 25 });
@@ -123,11 +127,41 @@ test('concurrent requests for the same transfer submit once', async (t) => {
   assert.equal(gateway.calls.filter((url) => url.includes('/process-transfer/')).length, 1);
 });
 
+test('initiation approval takes precedence over CSRF refresh', async (t) => {
+  const gateway = await start(':memory:', () => assert.fail('approval attempted a transfer'), () =>
+    json({ ampRecourseActions: ['ParentConsentRecourse'] }, 403, { 'x-csrf-token': 'fixture-csrf' }));
+  t.after(() => gateway.close());
+
+  const result = await (await gateway.post()).json();
+  assert.equal(result.status, 'action_required');
+  assert.equal(result.reason, 'parental_approval');
+  assert.equal(result.transfer_id, null);
+  assert.equal(result.recipient_credit, 'pending_approval');
+  assert.equal(gateway.calls.filter((url) => url.endsWith('/initiate-transfer')).length, 1);
+  assert.equal(gateway.calls.filter((url) => url.includes('/process-transfer/')).length, 0);
+});
+
+test('empty process success records submission with unverified recipient credit', async (t) => {
+  const gateway = await start(':memory:', () => json({}));
+  t.after(() => gateway.close());
+
+  const result = await (await gateway.post()).json();
+  assert.equal(result.status, 'sent');
+  assert.equal(result.recipient_credit, 'unverified');
+  const saved = await (await gateway.get()).json();
+  assert.equal(saved.status, 'sent');
+  assert.equal(saved.recipient_credit, 'unverified');
+  assert.equal(gateway.calls.filter((url) => url.endsWith('/initiate-transfer')).length, 2);
+  assert.equal(gateway.calls.filter((url) => url.includes('/process-transfer/')).length, 1);
+});
+
 const scenarios = [
   ['verification takes precedence over CSRF refresh', 'action_required', 'verification_required', () =>
     json({}, 403, { 'rblx-challenge-id': 'fixture', 'x-csrf-token': 'changed' })],
   ['parental approval is pending', 'action_required', 'parental_approval', () =>
     json({ ampRecourseActions: ['ParentConsentRecourse'] }, 400)],
+  ['process approval takes precedence over CSRF refresh', 'action_required', 'parental_approval', () =>
+    json({ ampRecourseActions: ['ParentConsentRecourse'] }, 403, { 'x-csrf-token': 'changed' })],
   ['upstream 5xx is ambiguous', 'unknown', 'process_unconfirmed', () => json({}, 503)],
   ['malformed success is ambiguous', 'unknown', 'process_unconfirmed', () => new Response('unrecognized')],
   ['lost process response is ambiguous', 'unknown', 'process_unconfirmed', () => { throw new Error('timeout'); }],
