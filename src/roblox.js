@@ -1,5 +1,10 @@
 const transferUrl = 'https://apis.roblox.com/transfer/v1/robux-transfer';
 
+function hasFailureReason(body) {
+  const code = body?.failureReason;
+  return code != null && code !== 0 && code !== '0' && code !== '';
+}
+
 export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
   let csrf;
 
@@ -19,7 +24,7 @@ export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
     const token = response.headers.get('x-csrf-token');
     const result = await readResponse(response);
     if (authenticated && body && result.status === 403 && token &&
-        token !== headers['x-csrf-token'] && !requiresAction(result)) {
+        token !== headers['x-csrf-token'] && !requiresAction(result) && !hasFailureReason(result.json)) {
       csrf = token;
       const retried = await fetchImpl(url, {
         ...options,
@@ -99,9 +104,13 @@ export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
     if (processed.status === 408 || processed.status >= 500 || invalidSuccessBody) {
       return { status: 'unknown', reason: 'process_unconfirmed' };
     }
-    const failure = processed.json?.failureReason;
-    if (!processed.ok || (failure != null && failure !== 0 && failure !== '0' && failure !== '')) {
+    if (!processed.ok || hasFailureReason(processed.json)) {
       return { status: 'failed', reason: 'process_refused' };
+    }
+    const message = processed.json.errorMessage;
+    if ((typeof message === 'string' && message.trim()) ||
+        (Array.isArray(processed.json.errors) && processed.json.errors.length > 0)) {
+      return { status: 'unknown', reason: 'process_unconfirmed' };
     }
     return { status: 'sent', reason: null };
   }

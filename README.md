@@ -107,13 +107,13 @@ A new record returns HTTP 201. A lookup or replay returns HTTP 200 for a saved r
 
 | Status | How to handle it |
 | --- | --- |
-| `processing` | Poll with the original key. |
+| `processing` | The transfer is queued or in progress. Poll with the original key. |
 | `sent` | Roblox accepted the submission. Check the recipient independently if spendable credit matters. |
 | `action_required` | Check Roblox for verification, parental approval, or another requested action. |
 | `failed` | The request failed before submission or Roblox refused it. Check `reason`. |
 | `unknown` | Reconcile the transfer in Roblox transaction history before sending again. Use `transfer_id` when present. |
 
-Transfer details use `transfer_id: null` until Roblox returns a transfer request ID. The service stores the ID before asking Roblox to send. An interrupted operation remains `unknown` until the operator checks what happened in Roblox.
+Transfers are processed one at a time within a gateway instance. Transfer details use `transfer_id: null` until Roblox returns a transfer request ID. The service stores the ID before asking Roblox to send. Roblox history may show the same ID without the `RXT-` prefix. Check the history for an interrupted transfer before submitting again.
 
 `recipient_credit` is `pending_approval` when Roblox explicitly requests parental approval. Otherwise it is `unverified`. A recipient may still have Pending Robux after a `sent` response if Roblox did not include approval information in the submission response. The gateway records the submission and does not poll the recipient's account.
 

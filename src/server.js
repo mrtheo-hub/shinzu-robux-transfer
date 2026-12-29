@@ -66,6 +66,7 @@ export function createTransferServer({ apiKey, maxRobux, dbPath, roblox }) {
   const saveId = db.prepare('UPDATE transfers SET transfer_id = ? WHERE id = ?');
   const settle = db.prepare('UPDATE transfers SET status = ?, reason = ? WHERE id = ?');
   const active = new Set();
+  let senderQueue = Promise.resolve();
 
   function report(res, row, fresh = false) {
     const recipientCredit = row.status === 'action_required' && row.reason === 'parental_approval'
@@ -122,7 +123,11 @@ export function createTransferServer({ apiKey, maxRobux, dbPath, roblox }) {
     }
 
     active.add(key);
+    const previous = senderQueue;
+    const { promise, resolve } = Promise.withResolvers();
+    senderQueue = promise;
     try {
+      await previous;
       let result;
       try {
         result = await roblox.send(transfer, (transferId) => saveId.run(transferId, key));
@@ -134,6 +139,7 @@ export function createTransferServer({ apiKey, maxRobux, dbPath, roblox }) {
       settle.run(result.status, result.reason, key);
     } finally {
       active.delete(key);
+      resolve();
     }
     return report(res, get.get(key), true);
   }

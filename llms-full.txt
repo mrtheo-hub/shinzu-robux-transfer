@@ -33,7 +33,7 @@ A sender upstream outage returns 502 with status failed and reason sender_check_
 GET /v1/recipients/:username -> 200 with id, username, display_name.
 It returns 400 invalid_username, 404 recipient_not_found, or 502 lookup_failed where applicable.
 
-POST /v1/transfers -> 201 new record, 200 saved record, 202 in progress.
+POST /v1/transfers -> 201 new record, 200 saved record, 202 queued or in progress.
 Headers: Content-Type: application/json and Idempotency-Key: <key>.
 The key is 8–100 ASCII alphanumeric, underscore, or hyphen characters.
 Body: {"username":"Example_User","robux":25}.
@@ -45,7 +45,7 @@ Record: {"id":"example-transfer-01","username":"example_user","robux":25,"status
 
 status:
 - sent: Roblox accepted the submission. Recipient credit is separate.
-- processing: poll with the same key.
+- processing: queued or in progress. Poll with the same key.
 - action_required: check Roblox for verification, parental approval, or another action.
 - failed: Roblox refused the transfer or the request failed before submission.
 - unknown: reconcile in Roblox transaction history before attempting another transfer.

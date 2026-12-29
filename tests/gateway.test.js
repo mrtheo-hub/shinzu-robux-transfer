@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createRobloxClient } from '../src/roblox.js';
 import { createTransferServer } from '../src/server.js';
 
@@ -53,7 +54,7 @@ async function start(dbPath, processTransfer, initiate = initiateTransfer) {
       headers: { ...auth, 'idempotency-key': key, 'content-type': 'application/json' },
       body: JSON.stringify(body)
     }),
-    get: () => fetch(url + '/v1/transfers/' + id, { headers: auth }),
+    get: (key = id) => fetch(url + '/v1/transfers/' + key, { headers: auth }),
     checkSender: () => fetch(url + '/v1/sender', { headers: auth }),
     resolve: (username) => fetch(url + '/v1/recipients/' + username, { headers: auth }),
     unauthed: () => fetch(url + '/v1/transfers/' + id),
@@ -127,6 +128,45 @@ test('concurrent requests for the same transfer submit once', async (t) => {
   assert.equal(gateway.calls.filter((url) => url.includes('/process-transfer/')).length, 1);
 });
 
+test('different keys queue on the same sender until the first submission settles', async (t) => {
+  const { promise: entered, resolve: enter } = Promise.withResolvers();
+  const { promise: firstResult, resolve: finish } = Promise.withResolvers();
+  let submissions = 0;
+  const gateway = await start(':memory:', () => {
+    submissions++;
+    enter();
+    return submissions === 1 ? firstResult : json({});
+  });
+  t.after(() => gateway.close());
+
+  const first = gateway.post();
+  const nextKey = 'example-transfer-02';
+  let next;
+  try {
+    await Promise.race([entered, first.then(() => assert.fail('request finished before submission'))]);
+    const callsBeforeQueue = gateway.calls.length;
+    next = gateway.post(payload, nextKey);
+    const deadline = Date.now() + 5000;
+    let queued = await gateway.get(nextKey);
+    while (queued.status === 404 && Date.now() < deadline) {
+      await delay(10);
+      queued = await gateway.get(nextKey);
+    }
+    assert.equal(queued.status, 202);
+    const record = await queued.json();
+    assert.equal(record.status, 'processing');
+    assert.equal(record.transfer_id, null);
+    assert.equal((await gateway.post(payload, nextKey)).status, 202);
+    assert.equal(gateway.calls.length, callsBeforeQueue);
+  } finally {
+    finish(json({}, 503));
+  }
+
+  assert.equal((await (await first).json()).status, 'unknown');
+  assert.equal((await (await next).json()).status, 'sent');
+  assert.equal(submissions, 2);
+});
+
 test('initiation approval takes precedence over CSRF refresh', async (t) => {
   const gateway = await start(':memory:', () => assert.fail('approval attempted a transfer'), () =>
     json({ ampRecourseActions: ['ParentConsentRecourse'] }, 403, { 'x-csrf-token': 'fixture-csrf' }));
@@ -165,6 +205,12 @@ const scenarios = [
   ['upstream 5xx is ambiguous', 'unknown', 'process_unconfirmed', () => json({}, 503)],
   ['malformed success is ambiguous', 'unknown', 'process_unconfirmed', () => new Response('unrecognized')],
   ['lost process response is ambiguous', 'unknown', 'process_unconfirmed', () => { throw new Error('timeout'); }],
+  ['success HTTP status with an error message is ambiguous', 'unknown', 'process_unconfirmed', () =>
+    json({ errorMessage: 'Transfer could not be confirmed' })],
+  ['success HTTP status with an error list is ambiguous', 'unknown', 'process_unconfirmed', () =>
+    json({ errors: [{ message: 'Transfer could not be confirmed' }] })],
+  ['explicit refusal with a new CSRF token is never replayed', 'failed', 'process_refused', () =>
+    json({ failureReason: 19 }, 403, { 'x-csrf-token': 'changed' })],
   ['explicit refusal is recorded', 'failed', 'process_refused', () => json({ failureReason: 19 }, 400)]
 ];
 
