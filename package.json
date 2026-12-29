@@ -1,6 +1,6 @@
 {
   "name": "shinzu-robux-transfer",
-  "version": "0.2.2-beta.2",
+  "version": "0.2.2-beta.3",
   "private": true,
   "description": "Self-hosted API for Roblox Plus transfers by username",
   "type": "module",

@@ -97,10 +97,19 @@ export function createTransferServer({ apiKey, maxRobux, dbPath, roblox }) {
       if (recipient === undefined) return reply(res, 502, { error: 'lookup_failed' });
       return recipient ? reply(res, 200, recipient) : reply(res, 404, { error: 'recipient_not_found' });
     }
-    const id = req.url.match(/^\/v1\/transfers\/([A-Za-z0-9_-]{8,100})$/)?.[1];
-    if (req.method === 'GET' && id) {
+    const transferRoute = req.url.match(/^\/v1\/transfers\/([A-Za-z0-9_-]{8,100})(\/history)?$/);
+    if (req.method === 'GET' && transferRoute) {
+      const [, id, historyRoute] = transferRoute;
       const row = get.get(id);
-      return row ? report(res, row) : reply(res, 404, { error: 'not_found' });
+      if (!row) return reply(res, 404, { error: 'not_found' });
+      if (!historyRoute) return report(res, row);
+      if (row.status !== 'unknown' || active.has(id)) {
+        return reply(res, 409, { error: 'transfer_not_unknown' });
+      }
+      if (!row.transfer_id) return reply(res, 409, { error: 'transfer_id_unavailable' });
+      const historyStatus = await roblox.findOutgoingTransfer(row.transfer_id).catch(() => null);
+      if (!historyStatus) return reply(res, 502, { error: 'history_unavailable' });
+      return reply(res, 200, { transfer_id: row.transfer_id, history_status: historyStatus });
     }
     if (req.method !== 'POST' || req.url !== '/v1/transfers') return reply(res, 404, { error: 'not_found' });
     const key = req.headers['idempotency-key'];

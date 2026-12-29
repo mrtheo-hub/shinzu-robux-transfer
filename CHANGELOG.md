@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2-beta.3
+
+- Added `GET /v1/transfers/:key/history` for unknown transfers with a saved transfer ID. It checks the configured sender's Roblox history for an outgoing debit and accepts IDs with or without the `RXT-` prefix.
+- History results distinguish a matching debit, no match, and an incomplete search. A match does not verify recipient credit. The lookup leaves the saved record untouched and never resubmits a transfer.
+- Added mock coverage for pagination, unrelated history rows, search limits, upstream errors, and ineligible records. Updated the API reference and OpenAPI contract.
+
 ## 0.2.2-beta.2
 
 - Queue transfers one at a time per gateway instance to avoid Roblox sender lock conflicts. Queued transfers report `processing` and keep their original idempotency keys.

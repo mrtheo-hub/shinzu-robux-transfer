@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createRobloxClient } from '../src/roblox.js';
@@ -19,12 +20,12 @@ function initiateTransfer(headers) {
     : json({ errors: [{ message: 'Token Validation Failed' }] }, 403, { 'x-csrf-token': 'fixture-csrf' });
 }
 
-async function start(dbPath, processTransfer, initiate = initiateTransfer) {
+async function start(dbPath, processTransfer, initiate = initiateTransfer, readHistory) {
   const calls = [];
   const roblox = createRobloxClient({
     cookie: 'fixture-session',
     senderId: 101,
-    async fetchImpl(url, { headers, body, redirect }) {
+    async fetchImpl(url, { method, headers, body, redirect }) {
       assert.equal(redirect, 'error');
       calls.push(url);
       if (url.endsWith('/authenticated')) return json({ id: 101 });
@@ -36,6 +37,19 @@ async function start(dbPath, processTransfer, initiate = initiateTransfer) {
       if (url.endsWith('/initiate-transfer')) {
         assert.deepEqual(JSON.parse(body), { transferOrigin: 1, recipientId: 102 });
         return initiate(headers);
+      }
+      if (url.startsWith('https://apis.roblox.com/transaction-records/')) {
+        const page = new URL(url);
+        assert.equal(method, 'GET');
+        assert.equal(body, undefined);
+        assert.equal(headers.cookie, '.ROBLOSECURITY=fixture-session');
+        assert.equal(headers['x-csrf-token'], undefined);
+        assert.equal(page.pathname, '/transaction-records/v1/users/101/transactions');
+        assert.equal(page.searchParams.get('transactionType'), 'CurrencyTransfer');
+        assert.equal(page.searchParams.get('itemPricingType'), 'PaidAndLimited');
+        assert.equal(page.searchParams.get('limit'), '100');
+        assert.ok(readHistory, 'unexpected request to Roblox history');
+        return readHistory(page.searchParams.get('cursor'));
       }
       assert.ok(url.endsWith('/process-transfer/RXT-fixture'));
       assert.deepEqual(JSON.parse(body), { robuxAmount: 25 });
@@ -55,6 +69,7 @@ async function start(dbPath, processTransfer, initiate = initiateTransfer) {
       body: JSON.stringify(body)
     }),
     get: (key = id) => fetch(url + '/v1/transfers/' + key, { headers: auth }),
+    history: (key = id, headers = auth) => fetch(url + '/v1/transfers/' + key + '/history', { headers }),
     checkSender: () => fetch(url + '/v1/sender', { headers: auth }),
     resolve: (username) => fetch(url + '/v1/recipients/' + username, { headers: auth }),
     unauthed: () => fetch(url + '/v1/transfers/' + id),
@@ -77,6 +92,97 @@ test('checks sender and recipient without initiating a transfer', async (t) => {
   assert.equal((await gateway.resolve('invalid%20user')).status, 400);
   assert.equal(gateway.calls.length, 2);
   assert.ok(gateway.calls.every((url) => !url.includes('/robux-transfer/')));
+});
+
+const historyEntry = (transferRequestId, senderTargetId, amount) => ({
+  details: { transferRequestId, senderTargetId },
+  currency: { amount }
+});
+
+test('looks up an unknown transfer by its saved ID across history pages without changing the record', async (t) => {
+  const pages = [];
+  const gateway = await start(':memory:', () => json({}, 503), undefined, (cursor) => {
+    pages.push(cursor);
+    if (!cursor) {
+      return json({
+        data: [historyEntry('fixture', 102, -25), historyEntry('fixture', 101, 25)],
+        nextPageCursor: 'page/+2'
+      });
+    }
+    return json({ data: [historyEntry('fixture', '101', -25)] });
+  });
+  t.after(() => gateway.close());
+
+  const saved = await (await gateway.post()).json();
+  assert.equal(saved.status, 'unknown');
+  assert.equal((await gateway.history(id, {})).status, 401);
+  const history = await gateway.history();
+  assert.equal(history.status, 200);
+  assert.deepEqual(await history.json(), { transfer_id: 'RXT-fixture', history_status: 'outgoing_found' });
+  assert.deepEqual(pages, [null, 'page/+2']);
+  assert.deepEqual(await (await gateway.get()).json(), saved);
+  assert.deepEqual(await (await gateway.post()).json(), saved);
+  assert.equal(gateway.calls.filter((url) => url.includes('/process-transfer/')).length, 1);
+});
+
+for (const [name, response, httpStatus, expected] of [
+  ['no outgoing match', () => json({ data: [
+    historyEntry('fixture', 102, -25), historyEntry('fixture', 101, 25), historyEntry('fixture-other', 101, -25)
+  ] }), 200, 'not_found'],
+  ['cursor loop', () => json({ data: [], nextPageCursor: 'same' }), 200, 'inconclusive'],
+  ['page limit', (cursor) => json({ data: [], nextPageCursor: String(Number(cursor) + 1) }), 200, 'inconclusive'],
+  ['upstream history failure', () => json({}, 503), 502, 'history_unavailable']
+]) {
+  test(`unknown transfer history handles ${name}`, async (t) => {
+    const gateway = await start(':memory:', () => json({}, 503), undefined, response);
+    t.after(() => gateway.close());
+    const saved = await (await gateway.post()).json();
+
+    const history = await gateway.history();
+    assert.equal(history.status, httpStatus);
+    const result = await history.json();
+    assert.equal(result.history_status ?? result.error, expected);
+    assert.deepEqual(await (await gateway.get()).json(), saved);
+    assert.equal(gateway.calls.filter((url) => url.includes('/process-transfer/')).length, 1);
+    if (name === 'page limit') {
+      assert.equal(gateway.calls.filter((url) => url.includes('/transaction-records/')).length, 10);
+    }
+  });
+}
+
+test('history rejects missing or settled records before calling Roblox', async (t) => {
+  const gateway = await start(':memory:', () => json({}));
+  t.after(() => gateway.close());
+  assert.equal((await gateway.history()).status, 404);
+  assert.equal(gateway.calls.length, 0);
+  assert.equal((await gateway.post()).status, 201);
+  const before = gateway.calls.length;
+  const history = await gateway.history();
+  assert.equal(history.status, 409);
+  assert.deepEqual(await history.json(), { error: 'transfer_not_unknown' });
+  assert.equal(gateway.calls.length, before);
+});
+
+test('an interrupted transfer without an ID cannot query Roblox history', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'shinzu-history-test-'));
+  const path = join(dir, 'transfers.sqlite');
+  const gateway = await start(path, () => assert.fail('history attempted a transfer'));
+  t.after(async () => {
+    await gateway.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const journal = new DatabaseSync(path);
+  try {
+    journal.prepare('INSERT INTO transfers (id, username, robux, created_at) VALUES (?, ?, ?, ?)')
+      .run(id, 'example_user', 25, new Date().toISOString());
+  } finally {
+    journal.close();
+  }
+
+  const history = await gateway.history();
+  assert.equal(history.status, 409);
+  assert.deepEqual(await history.json(), { error: 'transfer_id_unavailable' });
+  assert.equal(gateway.calls.length, 0);
 });
 
 test('submits once and reuses the saved result after a restart', async (t) => {

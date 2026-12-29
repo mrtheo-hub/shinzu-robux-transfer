@@ -50,6 +50,12 @@ status:
 - failed: Roblox refused the transfer or the request failed before submission.
 - unknown: reconcile in Roblox transaction history before attempting another transfer.
 
+GET /v1/transfers/:key/history checks an unknown record's saved transfer_id in the sender's
+Roblox history, without changing the record. It returns history_status outgoing_found (debit
+evidence only), not_found, or inconclusive. A missing match never authorizes a new transfer.
+HTTP 409 means the record is active, settled, or missing its transfer ID. HTTP 502 means
+Roblox history could not be read.
+
 transfer_id can be null. Store the same key before the first submission and reuse it after HTTP timeouts.
 Never generate a new key for an automatic retry. Never interpret HTTP 201 alone as confirmation.
 recipient_credit is pending_approval only when Roblox explicitly returns parental approval,

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Shinzu Robux Transfer
-  version: 0.2.2-beta.2
+  version: 0.2.2-beta.3
   description: Loopback API for submitting authorized Robux transfers by username.
   license:
     name: MIT
@@ -113,6 +113,34 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '500': {$ref: '#/components/responses/Error'}
+  /v1/transfers/{key}/history:
+    get:
+      operationId: checkTransferHistory
+      summary: Check the sender's Roblox history for an unknown transfer
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/TransferKey'}
+      responses:
+        '200':
+          description: Read-only sender history evidence. A matching debit does not verify recipient credit.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [transfer_id, history_status]
+                properties:
+                  transfer_id: {type: string}
+                  history_status:
+                    enum: [outgoing_found, not_found, inconclusive]
+                    description: A missing match or incomplete search does not prove the transfer failed.
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+        '502': {$ref: '#/components/responses/Error'}
 components:
   securitySchemes:
     bearerKey:

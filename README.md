@@ -68,6 +68,7 @@ Import [openapi.yaml](openapi.yaml) into an API client to explore the request an
 | GET | `/v1/recipients/:username` | Canonical `username`, numeric `id`, and `display_name` |
 | POST | `/v1/transfers` | Transfer record. Requires `Content-Type: application/json`, `Idempotency-Key`, and JSON `username` and `robux` |
 | GET | `/v1/transfers/:key` | Transfer record by the original idempotency key |
+| GET | `/v1/transfers/:key/history` | Look up an `unknown` transfer in the sender's Roblox history by its saved transfer ID |
 
 ### Submit and check a transfer
 
@@ -116,6 +117,20 @@ A new record returns HTTP 201. A lookup or replay returns HTTP 200 for a saved r
 Transfers are processed one at a time within a gateway instance. Transfer details use `transfer_id: null` until Roblox returns a transfer request ID. The service stores the ID before asking Roblox to send. Roblox history may show the same ID without the `RXT-` prefix. Check the history for an interrupted transfer before submitting again.
 
 `recipient_credit` is `pending_approval` when Roblox explicitly requests parental approval. Otherwise it is `unverified`. A recipient may still have Pending Robux after a `sent` response if Roblox did not include approval information in the submission response. The gateway records the submission and does not poll the recipient's account.
+
+### Check an unknown transfer
+
+Call `GET /v1/transfers/:key/history` with the original key and bearer token. The gateway looks up the saved `transfer_id` in up to 10 pages of the configured sender's CurrencyTransfer history. The lookup has an eight-second time limit and leaves the saved transfer record untouched.
+
+| `history_status` | Meaning |
+| --- | --- |
+| `outgoing_found` | The sender's history contains a matching debit. Check Roblox for any refund and whether the recipient can spend the Robux. |
+| `not_found` | The available history ended without a matching debit. Reconcile in Roblox before sending again. |
+| `inconclusive` | The search did not reach the end of the history. Reconcile in Roblox before sending again. |
+
+HTTP 409 means the transfer is active, has already settled, or has no saved transfer ID. HTTP 502 means the gateway could not read Roblox history. The history lookup never sends or retries a transfer.
+
+### Transfer reasons
 
 | Transfer reason | Operator action |
 | --- | --- |

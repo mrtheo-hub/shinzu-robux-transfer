@@ -1,4 +1,8 @@
 const transferUrl = 'https://apis.roblox.com/transfer/v1/robux-transfer';
+const historyPageLimit = 10;
+const bareTransferId = (id) => typeof id === 'string' || Number.isSafeInteger(id)
+  ? String(id).replace(/^RXT-/i, '')
+  : '';
 
 function hasFailureReason(body) {
   const code = body?.failureReason;
@@ -8,7 +12,7 @@ function hasFailureReason(body) {
 export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
   let csrf;
 
-  async function request(url, { body, authenticated = false } = {}) {
+  async function request(url, { body, authenticated = false, signal = AbortSignal.timeout(8000) } = {}) {
     const headers = { accept: 'application/json' };
     if (authenticated) headers.cookie = '.ROBLOSECURITY=' + cookie;
     if (body) headers['content-type'] = 'application/json';
@@ -18,7 +22,7 @@ export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
       headers,
       body: body && JSON.stringify(body),
       redirect: 'error',
-      signal: AbortSignal.timeout(8000)
+      signal
     };
     const response = await fetchImpl(url, options);
     const token = response.headers.get('x-csrf-token');
@@ -73,6 +77,40 @@ export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
     return { id: recipient.id, username: recipient.name, display_name: recipient.displayName ?? null };
   }
 
+  async function findOutgoingTransfer(transferId) {
+    const target = bareTransferId(transferId);
+    if (!target) return 'inconclusive';
+
+    const url = new URL(`https://apis.roblox.com/transaction-records/v1/users/${senderId}/transactions`);
+    url.search = new URLSearchParams({
+      limit: '100', transactionType: 'CurrencyTransfer', itemPricingType: 'PaidAndLimited'
+    });
+    const signal = AbortSignal.timeout(8000);
+    const cursors = new Set();
+    for (let page = 0; page < historyPageLimit; page++) {
+      const response = await request(url.href, { authenticated: true, signal });
+      if (!response.ok || requiresAction(response) || !Array.isArray(response.json?.data)) {
+        throw new Error('history_unavailable');
+      }
+      const found = response.json.data.some((row) => {
+        const details = row?.details;
+        const rawAmount = row?.currency?.amount;
+        const amount = typeof rawAmount === 'string' ? Number(rawAmount) : rawAmount;
+        return bareTransferId(details?.transferRequestId) === target &&
+          String(details?.senderTargetId ?? details?.senderUserId) === String(senderId) &&
+          Number.isSafeInteger(amount) && amount < 0;
+      });
+      if (found) return 'outgoing_found';
+
+      const cursor = response.json.nextPageCursor;
+      if (cursor == null || cursor === '') return 'not_found';
+      if (typeof cursor !== 'string' || cursors.has(cursor)) break;
+      cursors.add(cursor);
+      url.searchParams.set('cursor', cursor);
+    }
+    return 'inconclusive';
+  }
+
   async function send({ username, robux }, recordTransferId) {
     const sender = await checkSender();
     if (sender.status !== 'session_valid') return sender;
@@ -115,5 +153,5 @@ export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
     return { status: 'sent', reason: null };
   }
 
-  return { checkSender, resolveRecipient, send };
+  return { checkSender, resolveRecipient, findOutgoingTransfer, send };
 }
