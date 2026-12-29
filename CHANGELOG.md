@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2-beta.2
+
+- Queue transfers one at a time per gateway instance to avoid Roblox sender lock conflicts. Queued transfers report `processing` and keep their original idempotency keys.
+- Record a successful HTTP response with an error message or list and no explicit refusal code as `unknown`. Check Roblox transaction history before resubmitting. The history may omit the `RXT-` prefix.
+- Skip the CSRF retry when a 403 carries an explicit Roblox failure code, even if it includes a new token.
+- Added mock coverage for the sender queue, ambiguous success responses, and a 403 refusal with a new token.
+
 ## 0.2.2-beta.1
 
 - Fixed the CSRF retry so a Roblox 403 that requires approval or verification returns `action_required` without replaying the transfer request.
