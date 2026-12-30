@@ -294,11 +294,127 @@ test('empty process success records submission with unverified recipient credit'
   const result = await (await gateway.post()).json();
   assert.equal(result.status, 'sent');
   assert.equal(result.recipient_credit, 'unverified');
+  assert.equal(Object.hasOwn(result, 'failure_reason'), false);
+  assert.equal(Object.hasOwn(result, 'error_message'), false);
   const saved = await (await gateway.get()).json();
   assert.equal(saved.status, 'sent');
   assert.equal(saved.recipient_credit, 'unverified');
   assert.equal(gateway.calls.filter((url) => url.endsWith('/initiate-transfer')).length, 2);
   assert.equal(gateway.calls.filter((url) => url.includes('/process-transfer/')).length, 1);
+});
+
+test('stores sanitized Roblox refusal details for lookup, replay, and restart', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'shinzu-diagnostics-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'transfers.sqlite');
+  const first = await start(dbPath, () => json({
+    failureReason: '19',
+    errorMessage: '  Roblox refused\r\nthis\u202etransfer. <b>Check details</b> ' +
+      '.ROBLOSECURITY=fixture-session fixture-csrf-long-secret fixture-csrf ' +
+      'Authorization: Bearer private-value ' + 'x'.repeat(400)
+  }, 403, { 'x-csrf-token': 'fixture-csrf-long-secret' }));
+  let saved;
+  try {
+    saved = await (await first.post()).json();
+    assert.equal(saved.status, 'failed');
+    assert.equal(saved.reason, 'process_refused');
+    assert.equal(saved.failure_reason, 19);
+    assert.match(saved.error_message, /^Roblox refused this transfer\./);
+    assert.doesNotMatch(saved.error_message, /[\p{Cc}\p{Cf}<>]|fixture-session|fixture-csrf|long-secret|private-value/u);
+    assert.equal(saved.error_message.length, 200);
+    assert.deepEqual(await (await first.get()).json(), saved);
+    assert.deepEqual(await (await first.post()).json(), saved);
+    assert.equal(first.calls.filter((url) => url.includes('/process-transfer/')).length, 1);
+  } finally {
+    await first.close();
+  }
+
+  const restarted = await start(dbPath, () => assert.fail('diagnostics replay attempted a transfer'));
+  try {
+    assert.deepEqual(await (await restarted.get()).json(), saved);
+    assert.deepEqual(await (await restarted.post()).json(), saved);
+    assert.equal(restarted.calls.length, 0);
+  } finally {
+    await restarted.close();
+  }
+});
+
+test('includes upstream diagnostics on an initiation refusal', async (t) => {
+  const gateway = await start(':memory:', () => assert.fail('initiation refused'), () =>
+    json({ failureReason: 6, errorMessage: '  Roblox refused initiation.  ' }, 400));
+  t.after(() => gateway.close());
+  const result = await (await gateway.post()).json();
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'initiate_refused');
+  assert.equal(result.failure_reason, 6);
+  assert.equal(result.error_message, 'Roblox refused initiation.');
+  assert.deepEqual(await (await gateway.get()).json(), result);
+});
+
+test('keeps an ambiguous result unknown and ignores non-integer upstream codes', async (t) => {
+  const gateway = await start(':memory:', () => json({
+    failureReason: '1e2',
+    errors: [{ message: ' Status\tcould not be checked. ' }]
+  }, 503));
+  t.after(() => gateway.close());
+  const saved = await (await gateway.post()).json();
+  assert.equal(saved.status, 'unknown');
+  assert.equal(saved.reason, 'process_unconfirmed');
+  assert.equal(Object.hasOwn(saved, 'failure_reason'), false);
+  assert.equal(saved.error_message, 'Status could not be checked.');
+  assert.deepEqual(await (await gateway.get()).json(), saved);
+});
+
+test('omits untrusted message text in a verification challenge', async (t) => {
+  const gateway = await start(':memory:', () =>
+    json({ failureReason: 13, errorMessage: 'Mock challenge data' }, 403, {
+      'rblx-challenge-id': 'fixture', 'x-csrf-token': 'changed'
+    }));
+  t.after(() => gateway.close());
+  const result = await (await gateway.post()).json();
+  assert.equal(result.reason, 'verification_required');
+  assert.equal(result.failure_reason, 13);
+  assert.equal(Object.hasOwn(result, 'error_message'), false);
+});
+
+test('migrates a legacy journal and replays existing records without diagnostics', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'shinzu-legacy-journal-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'transfers.sqlite');
+  const legacy = {
+    id, username: 'example_user', robux: 25, status: 'sent', reason: null, transfer_id: 'RXT-legacy',
+    created_at: '2026-12-27T12:00:00.000Z'
+  };
+  const journal = new DatabaseSync(dbPath);
+  try {
+    journal.exec(`
+      CREATE TABLE transfers (
+        id TEXT PRIMARY KEY,
+        username TEXT NOT NULL,
+        robux INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'unknown',
+        reason TEXT DEFAULT 'interrupted',
+        transfer_id TEXT,
+        created_at TEXT NOT NULL
+      )
+    `);
+    journal.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, ?, ?)').run(...Object.values(legacy));
+  } finally {
+    journal.close();
+  }
+
+  const gateway = await start(dbPath, () => json({ failureReason: 6, errorMessage: 'Mock refusal' }, 400));
+  try {
+    const expected = { ...legacy, recipient_credit: 'unverified' };
+    assert.deepEqual(await (await gateway.get()).json(), expected);
+    assert.deepEqual(await (await gateway.post()).json(), expected);
+    assert.equal(gateway.calls.length, 0);
+    const next = await (await gateway.post(payload, 'example-transfer-02')).json();
+    assert.equal(next.failure_reason, 6);
+    assert.equal(next.error_message, 'Mock refusal');
+  } finally {
+    await gateway.close();
+  }
 });
 
 const scenarios = [

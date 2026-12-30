@@ -43,6 +43,10 @@ The Robux amount is a positive integer and must obey the configured cap on first
 GET /v1/transfers/:key -> 200 saved record, 202 active, 404 not found.
 Record: {"id":"example-transfer-01","username":"example_user","robux":25,"status":"sent","reason":null,"transfer_id":"RXT-example","created_at":"2026-12-27T12:00:00.000Z","recipient_credit":"unverified"}
 
+Optional failure_reason and error_message fields contain the numeric Roblox code and sanitized
+plain-text message when available. They persist across status checks and replays. Use status
+and reason for automation. Verification challenge messages are omitted.
+
 status:
 - sent: Roblox accepted the submission. Recipient credit is separate.
 - processing: queued or in progress. Poll with the same key.

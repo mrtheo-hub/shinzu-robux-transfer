@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Shinzu Robux Transfer
-  version: 0.2.2-beta.3
+  version: 0.2.2-beta.4
   description: Loopback API for submitting authorized Robux transfers by username.
   license:
     name: MIT
@@ -192,6 +192,13 @@ components:
           enum: [processing, sent, action_required, failed, unknown]
           description: A sent status confirms that Roblox accepted the submission.
         reason: {type: [string, 'null']}
+        failure_reason:
+          type: integer
+          description: Optional numeric Roblox transfer failureReason recorded as diagnostic evidence.
+        error_message:
+          type: string
+          maxLength: 200
+          description: Optional sanitized, plain-text Roblox error message. Verification challenge messages are omitted.
         transfer_id: {type: [string, 'null']}
         created_at: {type: string, format: date-time}
         recipient_credit:

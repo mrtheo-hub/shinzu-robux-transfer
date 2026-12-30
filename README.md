@@ -132,6 +132,8 @@ HTTP 409 means the transfer is active, has already settled, or has no saved tran
 
 ### Transfer reasons
 
+Transfer responses can also include `failure_reason` (the numeric Roblox `failureReason`) and `error_message` (sanitized Roblox error text, capped at 200 characters). These fields are saved with the outcome and returned by status checks and idempotent replays when available. Verification challenge messages are omitted. Treat the message as plain text and use `status` and `reason` for automation. Roblox does not publish a mapping for the web transfer codes.
+
 | Transfer reason | Operator action |
 | --- | --- |
 | `sender_session_mismatch`, `sender_check_failed` | Verify the configured sender and session with `npm run check:sender`. |

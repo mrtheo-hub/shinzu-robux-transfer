@@ -9,6 +9,33 @@ function hasFailureReason(body) {
   return code != null && code !== 0 && code !== '0' && code !== '';
 }
 
+function readDiagnostics(body, secrets, challenge) {
+  const rawCode = body?.failureReason;
+  const code = typeof rawCode === 'string' && /^-?\d{1,16}$/.test(rawCode) ? Number(rawCode) : rawCode;
+  const failureReason = Number.isSafeInteger(code) && code !== 0 ? code : null;
+  let message = typeof body?.errorMessage === 'string' ? body.errorMessage.trim() : '';
+  if (!message && Array.isArray(body?.errors) && typeof body.errors[0]?.message === 'string') {
+    message = body.errors[0].message;
+  }
+  if (challenge) message = '';
+  for (const secret of secrets.filter(Boolean).sort((a, b) => b.length - a.length)) {
+    message = message.replaceAll(secret, '[redacted]');
+  }
+  const errorMessage = message
+    .replace(/\b(?:ROBLOSECURITY|x-csrf-token|rblx-challenge-(?:id|metadata)|cookie|authorization)["']?\s*[:=]\s*(?:Bearer\s+)?(?:"[^"]*"|'[^']*'|[^\s;,]+)/gi, '[redacted]')
+    .replace(/[\p{Cc}\p{Cf}\p{Cs}<>]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, 200)
+    .replace(/[\uD800-\uDBFF]$/, '')
+    .trimEnd() || null;
+  return { failureReason, errorMessage };
+}
+
+function transferError(response, status, reason) {
+  return { status, reason, ...response.diagnostics };
+}
+
 export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
   let csrf;
 
@@ -26,7 +53,7 @@ export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
     };
     const response = await fetchImpl(url, options);
     const token = response.headers.get('x-csrf-token');
-    const result = await readResponse(response);
+    const result = await readResponse(response, headers['x-csrf-token']);
     if (authenticated && body && result.status === 403 && token &&
         token !== headers['x-csrf-token'] && !requiresAction(result) && !hasFailureReason(result.json)) {
       csrf = token;
@@ -34,17 +61,20 @@ export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
         ...options,
         headers: { ...headers, 'x-csrf-token': token }
       });
-      return readResponse(retried);
+      return readResponse(retried, token);
     }
     return result;
   }
 
-  async function readResponse(response) {
+  async function readResponse(response, sentToken) {
+    const challenge = response.headers.has('rblx-challenge-id') || response.headers.has('rblx-challenge-type');
+    const json = await response.json().catch(() => null);
     return {
       status: response.status,
       ok: response.ok,
-      challenge: response.headers.has('rblx-challenge-id') || response.headers.has('rblx-challenge-type'),
-      json: await response.json().catch(() => null)
+      challenge,
+      json,
+      diagnostics: readDiagnostics(json, [cookie, sentToken, response.headers.get('x-csrf-token')], challenge)
     };
   }
 
@@ -124,10 +154,10 @@ export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
       authenticated: true
     });
     const initiationAction = requiresAction(initiated);
-    if (initiationAction) return { status: 'action_required', reason: initiationAction };
+    if (initiationAction) return transferError(initiated, 'action_required', initiationAction);
     const transferId = initiated.json?.transferRequestId;
     if (!initiated.ok || typeof transferId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(transferId)) {
-      return { status: 'failed', reason: 'initiate_refused' };
+      return transferError(initiated, 'failed', 'initiate_refused');
     }
 
     recordTransferId(transferId);
@@ -136,19 +166,19 @@ export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
       authenticated: true
     });
     const processAction = requiresAction(processed);
-    if (processAction) return { status: 'action_required', reason: processAction };
+    if (processAction) return transferError(processed, 'action_required', processAction);
     const invalidSuccessBody = processed.ok && (!processed.json ||
       typeof processed.json !== 'object' || Array.isArray(processed.json));
     if (processed.status === 408 || processed.status >= 500 || invalidSuccessBody) {
-      return { status: 'unknown', reason: 'process_unconfirmed' };
+      return transferError(processed, 'unknown', 'process_unconfirmed');
     }
     if (!processed.ok || hasFailureReason(processed.json)) {
-      return { status: 'failed', reason: 'process_refused' };
+      return transferError(processed, 'failed', 'process_refused');
     }
     const message = processed.json.errorMessage;
     if ((typeof message === 'string' && message.trim()) ||
         (Array.isArray(processed.json.errors) && processed.json.errors.length > 0)) {
-      return { status: 'unknown', reason: 'process_unconfirmed' };
+      return transferError(processed, 'unknown', 'process_unconfirmed');
     }
     return { status: 'sent', reason: null };
   }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2-beta.4
+
+- Save Roblox transfer diagnostics as optional `failure_reason` and `error_message` fields. Status lookups and replays return the saved details, including after a restart.
+- Redact recognized credentials and strip control characters from error messages before saving them. Cap messages at 200 characters and omit text from verification challenges.
+- Preserve upstream codes as numbers without assigning meanings to them. Existing SQLite journals upgrade automatically, and old records remain available for lookup and replay.
+- Added mock coverage for sanitization, legacy journal migration, and diagnostics across restart.
+
 ## 0.2.2-beta.3
 
 - Added `GET /v1/transfers/:key/history` for unknown transfers with a saved transfer ID. It checks the configured sender's Roblox history for an outgoing debit and accepts IDs with or without the `RXT-` prefix.

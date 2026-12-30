@@ -48,34 +48,59 @@ export function createTransferServer({ apiKey, maxRobux, dbPath, roblox }) {
     PRAGMA busy_timeout = 3000;
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = FULL;
-    CREATE TABLE IF NOT EXISTS transfers (
-      id TEXT PRIMARY KEY,
-      username TEXT NOT NULL,
-      robux INTEGER NOT NULL,
-      status TEXT NOT NULL DEFAULT 'unknown',
-      reason TEXT DEFAULT 'interrupted',
-      transfer_id TEXT,
-      created_at TEXT NOT NULL
-    );
   `);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS transfers (
+        id TEXT PRIMARY KEY,
+        username TEXT NOT NULL,
+        robux INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'unknown',
+        reason TEXT DEFAULT 'interrupted',
+        transfer_id TEXT,
+        created_at TEXT NOT NULL,
+        failure_reason INTEGER,
+        error_message TEXT
+      );
+    `);
+    const columns = db.prepare('PRAGMA table_info(transfers)').all();
+    if (!columns.some((column) => column.name === 'failure_reason')) {
+      db.exec('ALTER TABLE transfers ADD COLUMN failure_reason INTEGER');
+    }
+    if (!columns.some((column) => column.name === 'error_message')) {
+      db.exec('ALTER TABLE transfers ADD COLUMN error_message TEXT');
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    db.close();
+    throw error;
+  }
   const reserve = db.prepare(`
     INSERT INTO transfers (id, username, robux, created_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(id) DO NOTHING
   `);
   const get = db.prepare('SELECT * FROM transfers WHERE id = ?');
   const saveId = db.prepare('UPDATE transfers SET transfer_id = ? WHERE id = ?');
-  const settle = db.prepare('UPDATE transfers SET status = ?, reason = ? WHERE id = ?');
+  const settle = db.prepare('UPDATE transfers SET status = ?, reason = ?, failure_reason = ?, error_message = ? WHERE id = ?');
   const active = new Set();
   let senderQueue = Promise.resolve();
 
   function report(res, row, fresh = false) {
-    const recipientCredit = row.status === 'action_required' && row.reason === 'parental_approval'
+    const { failure_reason, error_message, ...record } = row;
+    const recipientCredit = record.status === 'action_required' && record.reason === 'parental_approval'
       ? 'pending_approval'
       : 'unverified';
-    if (active.has(row.id)) {
-      return reply(res, 202, { ...row, status: 'processing', reason: null, recipient_credit: recipientCredit });
+    if (active.has(record.id)) {
+      return reply(res, 202, { ...record, status: 'processing', reason: null, recipient_credit: recipientCredit });
     }
-    return reply(res, fresh ? 201 : 200, { ...row, recipient_credit: recipientCredit });
+    return reply(res, fresh ? 201 : 200, {
+      ...record,
+      recipient_credit: recipientCredit,
+      ...(failure_reason == null ? {} : { failure_reason }),
+      ...(error_message == null ? {} : { error_message })
+    });
   }
 
   async function handle(req, res) {
@@ -145,7 +170,7 @@ export function createTransferServer({ apiKey, maxRobux, dbPath, roblox }) {
           ? { status: 'unknown', reason: 'process_unconfirmed' }
           : { status: 'failed', reason: 'preflight_failed' };
       }
-      settle.run(result.status, result.reason, key);
+      settle.run(result.status, result.reason, result.failureReason ?? null, result.errorMessage ?? null, key);
     } finally {
       active.delete(key);
       resolve();
