@@ -19,9 +19,14 @@ For a transfer failure, include the stage if known, the HTTP status, and the ret
 
 ## Develop and test locally
 
-Fork the repository, clone your fork, and create a branch from the latest upstream `main`. Use Node.js 22.13 or later.
+Use Git and Node.js 22.13 or later. Fork the repository on GitHub, then run the following with your GitHub username in place of `YOUR_GITHUB_USER`.
 
 ```sh
+git clone https://github.com/YOUR_GITHUB_USER/shinzu-robux-transfer.git
+cd shinzu-robux-transfer
+git remote add upstream https://github.com/mrtheo-hub/shinzu-robux-transfer.git
+git fetch upstream main
+git switch -c fix/short-description upstream/main
 npm ci
 npm test
 npm run try -- unknown
@@ -32,6 +37,25 @@ Run the simulator scenario that matches your change. Available scenarios include
 Use the existing mock adapter and temporary SQLite journal in tests. Keep tests deterministic and self-contained. Use synthetic credentials, usernames, transfer IDs, and upstream responses. Run transfer, session, retry, and approval checks against mocks. Keep live services, real accounts, and real Robux out of validation.
 
 Add a regression test for bug fixes and test new behavior through its normal entry point. Where practical, show that the regression test fails before the fix and passes after it. For retry or replay changes, assert the upstream call count and persisted state as well as the response. Cover affected failure paths such as timeout, refusal, concurrent calls, or restart. List the commands you ran and report any checks you skipped or could not finish.
+
+## Implementation boundaries
+
+- Keep Roblox HTTP calls in [the Roblox adapter](src/roblox.js). Keep API authentication, input validation, and idempotency handling at the gateway boundary in [the server](src/server.js). Reuse the existing mock transport in [the gateway tests](tests/gateway.test.js) so regressions exercise the same path as callers.
+- Keep credentials scoped to the authenticated Roblox request that needs them. Keep redirect rejection and request timeouts in place. Discuss new upstream services, hosts, permissions, or data collection before implementation. Include the destination, purpose, and fields sent.
+- Preserve authentication, configured transfer limits, recipient validation, and journal protections. Describe any behavior change near those boundaries in the PR, even if the API response shape stays the same.
+- Use the existing style and standard library where practical. Keep unrelated cleanup out of functional patches. Update runnable examples when configuration or usage changes.
+
+## Verification by change type
+
+In addition to the local checks above, include the following evidence for each affected area.
+
+| Change | Evidence to include |
+| --- | --- |
+| Roblox adapter, CSRF, or retry logic | Synthetic upstream response and status, expected outcome, and exact upstream call counts. Cover the refusal or approval cases affected by the change and prove a repeated 403 cannot trigger a third attempt. |
+| Idempotency, journal, or reconciliation | Replay with the same key, conflict when input changes, and restart or migration coverage when persistence changes. Assert that read-only history checks leave the record unchanged. |
+| API or configuration | Request and response examples for changed success and failure paths, plus compatibility or migration notes for existing callers. |
+| Simulator or demo | Scenario steps and observed result. Include a short recording for an interaction whose behavior a screenshot cannot show. Use fixture data throughout. |
+| Docs-only | Check links, example paths, commands, and claims against the current tree and behavior. State which examples you verified. |
 
 ## Transfer and storage safeguards
 
@@ -53,9 +77,17 @@ AI assistance is welcome. Every PR must state whether AI was used. Write `None` 
 
 The contributor is responsible for understanding, reviewing, and verifying the entire change. Report only checks you ran and results you observed. Be ready to explain the implementation and its test coverage during review.
 
+Example disclosure for a PR that used AI
+
+> Codex helped draft the retry tests and edit the README. I checked the fixture against the adapter and ran the focused tests, the full suite, and the mock simulator.
+
+Use your own account to review feedback and explain implementation decisions. Submit each contribution on its own merits. Duplicate proposals and bulk submissions without a project-specific repro or rationale may be closed.
+
 ## Review and merge
 
 - Fill in the PR template. Summarize the problem, behavior change, related issue, test evidence, AI use, and any impact on callers or transfer safety.
 - Keep the PR in draft if its scope, implementation, or validation is incomplete. Explain remaining work and any unrelated CI failures to the reviewer.
 - Merge readiness requires passing relevant CI, maintainer approval, and resolution of blocking review feedback. Maintainers may request revisions for missing disclosures, missing regression evidence, unsupported claims, or scope that is too broad to review.
+- Make follow-up fixes on the same PR branch and describe what changed when requesting another review. If new commits change transfer behavior, rerun the affected checks and request review of the updated diff.
+- Reviewers should be able to reproduce the change from the PR alone. If a reviewer cannot reproduce a claim, provide a smaller fixture or mark the claim as unverified. Keep a PR in draft while a change has unresolved safety or compatibility questions.
 - Submit only material you have the right to contribute. Identify any third-party source and retain required notices. Contributions are licensed under the project's [MIT License](LICENSE).

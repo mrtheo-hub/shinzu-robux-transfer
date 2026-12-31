@@ -8,7 +8,7 @@
 
 ## Verification
 
-<!-- List commands and actual results. For behavior changes, describe the regression test, mock input, and assertions. List any skipped checks and why. For visual changes, include desktop and mobile screenshots with synthetic data. -->
+<!-- List commands and actual results. For behavior changes, give before/after proof and identify the mock input and assertions. For retry or replay changes, report upstream call counts. For journal changes, report saved or recovered state. List any skipped checks and why. For visual changes, include desktop and mobile evidence with synthetic data. Use a recording for changes whose behavior requires interaction. -->
 
 ## AI disclosure
 
