@@ -54,7 +54,7 @@ export function createRobloxClient({ cookie, senderId, fetchImpl = fetch }) {
     const response = await fetchImpl(url, options);
     const token = response.headers.get('x-csrf-token');
     const result = await readResponse(response, headers['x-csrf-token']);
-    if (authenticated && body && result.status === 403 && token &&
+    if (authenticated && body && result.status === 403 && token && /^[\x21-\x7e]{1,4096}$/.test(token) &&
         token !== headers['x-csrf-token'] && !requiresAction(result) && !hasFailureReason(result.json)) {
       csrf = token;
       const retried = await fetchImpl(url, {

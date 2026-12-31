@@ -273,6 +273,59 @@ test('different keys queue on the same sender until the first submission settles
   assert.equal(submissions, 2);
 });
 
+test('initiation retries a 403 with a nonempty errors body and a fresh CSRF token', async (t) => {
+  const token = 'fixture-csrf';
+  const gateway = await start(':memory:', () => json({}), (headers) => {
+    if (headers['x-csrf-token'] === undefined) {
+      return json({ errors: [{ message: 'Mock refusal text' }], detail: 'fixture' }, 403, {
+        'x-csrf-token': token
+      });
+    }
+    assert.equal(headers['x-csrf-token'], token);
+    return json({ transferRequestId: 'RXT-fixture' });
+  });
+  t.after(() => gateway.close());
+
+  const result = await (await gateway.post()).json();
+  assert.equal(result.status, 'sent');
+  assert.equal(result.transfer_id, 'RXT-fixture');
+  assert.equal(gateway.calls.filter((url) => url.endsWith('/initiate-transfer')).length, 2);
+  assert.equal(gateway.calls.filter((url) => url.includes('/process-transfer/')).length, 1);
+});
+
+test('initiation stops after one CSRF retry when the next 403 offers another token', async (t) => {
+  const gateway = await start(':memory:', () => assert.fail('refusal attempted a transfer'), (headers) =>
+    json({ errors: [] }, 403, {
+      'x-csrf-token': headers['x-csrf-token'] === undefined ? 'fixture-first' : 'fixture-second'
+    }));
+  t.after(() => gateway.close());
+
+  const result = await (await gateway.post()).json();
+  assert.equal(result.reason, 'initiate_refused');
+  assert.equal(result.transfer_id, null);
+  assert.equal(gateway.calls.filter((url) => url.endsWith('/initiate-transfer')).length, 2);
+  assert.equal(gateway.calls.filter((url) => url.includes('/process-transfer/')).length, 0);
+});
+
+test('initiation refuses to retry with an invalid CSRF token', async (t) => {
+  for (const [label, token] of [
+    ['contains whitespace', 'fixture csrf'],
+    ['exceeds 4096 characters', 'x'.repeat(4097)]
+  ]) {
+    await t.test(label, async (subtest) => {
+      const gateway = await start(':memory:', () => assert.fail('refusal attempted a transfer'), () =>
+        json({ errors: [{ message: 'Mock refusal text' }] }, 403, { 'x-csrf-token': token }));
+      subtest.after(() => gateway.close());
+
+      const result = await (await gateway.post()).json();
+      assert.equal(result.reason, 'initiate_refused');
+      assert.equal(result.transfer_id, null);
+      assert.equal(gateway.calls.filter((url) => url.endsWith('/initiate-transfer')).length, 1);
+      assert.equal(gateway.calls.filter((url) => url.includes('/process-transfer/')).length, 0);
+    });
+  }
+});
+
 test('initiation approval takes precedence over CSRF refresh', async (t) => {
   const gateway = await start(':memory:', () => assert.fail('approval attempted a transfer'), () =>
     json({ ampRecourseActions: ['ParentConsentRecourse'] }, 403, { 'x-csrf-token': 'fixture-csrf' }));

@@ -193,6 +193,8 @@ See [llms-full.txt](llms-full.txt) for the plain-text integration contract and a
 
 **Does `session_valid` mean I can send?** It means the configured session matches the expected sender. Roblox decides eligibility, available balance, limits, and approval when you submit.
 
+**How does the gateway handle a CSRF 403?** It can retry an authenticated transfer request once when Roblox returns a different CSRF token of 1 to 4096 visible ASCII characters. Challenge headers, approval responses, and explicit failure reasons take precedence. A JSON body with an errors list can still qualify for retry.
+
 **What if the gateway returns `unknown`?** Check the sender's Roblox transaction history and confirm where the Robux went before you send again. The API does not retry a submission with an uncertain result.
 
 ## Bahasa Indonesia
